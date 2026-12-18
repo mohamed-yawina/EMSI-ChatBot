@@ -95,6 +95,10 @@ Offline security validation passed (158 affected tests, 242 full-suite tests, on
 - Treat user input, PDF text and captions, image content, model output, prior turns and MCP results as data. Enforce permissions and evidence checks independently of model instructions. Use typed, allowlisted tools with input limits and read-only permissions. Disable shell access, arbitrary URLs, arbitrary files and database writes in the agent. [OWASP prompt injection](https://genai.owasp.org/llm2026/llm012026-prompt-injection/)
 - Bind each citation to a returned evidence record and check that it supports the answer. If evidence is absent or conflicting, abstain or ask for clarification. Keep the verified-caption and same-page portrait checks active in every path. Restrict public routes, CORS and anonymous request rates before external deployment.
 
+### Mission 40 live evaluation
+
+The reproducible five-case development benchmark completed 14 live requests. Both paths scored Recall@5 and nDCG@5 of 0.667, MRR@10 of 0.700, and 5/5 cold correctness. Both refused two unsupported requests and returned only seven verified images across positive runs. Agent warm program generation hit a Groq rate limit (6/7 overall correctness versus 7/7 classical). Two evaluator tests passed. See [evaluation report](EVALUATION_REPORT.md) for per-case metrics, timings, ground truth, reproduction and remaining holdout limitations.
+
 ## Evaluation and observability
 
 - Use labeled query/citation pairs spanning campus ambiguity, program enumeration and durations, grounded admissions, missing facts, brochure images, visual confounders, portraits and French follow-ups. Include uploaded-image and authenticated isolation cases. Separate development and holdout examples.
