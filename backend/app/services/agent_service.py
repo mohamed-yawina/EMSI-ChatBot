@@ -28,6 +28,7 @@ from app.rag.tools import (
     DocumentEvidence, ImageEvidence, QuestionInput, SourceReference, ToolResult, create_rag_tools,
 )
 from app.services import groq_service
+from app.services.mcp_client import create_mcp_tools
 from app.services.unavailable_answer import (
     has_explicit_admission_criteria, is_admission_question, is_unavailable_answer, unavailable_answer,
 )
@@ -510,6 +511,7 @@ def _build_graph(tools: dict[str, StructuredTool]):
 
 
 def run_agent(query: str, *, authorized_image: bytes | None = None, use_llm: bool = True, use_react: bool = True,
+              use_mcp: bool = True,
               limits: AgentLimits | None = None) -> AgentResponse:
     """Run one bounded request. Upload ownership must already be verified by the caller.
 
@@ -532,7 +534,9 @@ def run_agent(query: str, *, authorized_image: bytes | None = None, use_llm: boo
     }
     try:
         with tracing_context(enabled=False):
-            tools = {tool.name: tool for tool in create_rag_tools(authorized_image=authorized_image)}
+            adapters = (create_mcp_tools(authorized_image=authorized_image, deadline=state["deadline"])
+                        if use_mcp else create_rag_tools(authorized_image=authorized_image))
+            tools = {tool.name: tool for tool in adapters}
             final = _build_graph(tools).invoke(state, config={"recursion_limit": RECURSION_LIMIT, "max_concurrency": 1})
         return final["response"]
     except GraphRecursionError:
@@ -540,5 +544,8 @@ def run_agent(query: str, *, authorized_image: bytes | None = None, use_llm: boo
                              errors=[AgentError(code="recursion_limit")], tool_calls=None, generation_calls=None)
     except Exception as exc:
         logger.warning("Agent workflow failed (%s)", type(exc).__name__)
+        if _expired(state):
+            return AgentResponse(status="limit_reached", route="clarification", answer="La limite d’exécution a été atteinte.",
+                                 errors=[AgentError(code="deadline_exceeded")], tool_calls=None, generation_calls=None)
         return AgentResponse(status="unavailable", route="clarification", answer="Le service est temporairement indisponible.",
                              errors=[AgentError(code="workflow_failed")], tool_calls=None, generation_calls=None)

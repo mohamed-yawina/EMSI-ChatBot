@@ -28,7 +28,7 @@ CATALOG = {
 
 
 def run_baseline(*args, **kwargs):
-    return agent_service.run_agent(*args, use_react=False, **kwargs)
+    return agent_service.run_agent(*args, use_react=False, use_mcp=False, **kwargs)
 
 
 def _image_bytes():
