@@ -37,5 +37,5 @@
 
 ## Milestones
 
-- Mission 31 audits and prepares the migration. Existing behavior remains classical multimodal RAG. Live portrait verification is open.
-- Proposed Mission 32 establishes a read-only retrieval baseline and verifies portrait provenance against the existing index. Agent tooling follows the baseline in [docs/AGENTIC_ROADMAP.md](docs/AGENTIC_ROADMAP.md).
+- Mission 31.1 live Flutter checks passed: authentication restored after resuming Supabase, director portrait by name and title, deputy director rejection, six programs with citations and admission information refusal. The live `image_6` payload matches the versioned manifest. Caption sync compares only writable caption fields and reports current values separately.
+- Laboratory retrieval remains imperfect: two of three images were relevant, with a page 7 graduation image as a false positive. Mission 32 will establish the retrieval evaluation baseline and address this limitation. See [portrait verification](docs/PORTRAIT_VERIFICATION.md) and [agentic roadmap](docs/AGENTIC_ROADMAP.md).

@@ -7,7 +7,7 @@ import time
 _WORKER_IMPORT_STARTED = time.perf_counter()
 
 import torch
-from qdrant_client import QdrantClient
+from qdrant_client import QdrantClient, models
 from transformers import CLIPModel, CLIPProcessor
 from app.rag.image_utils import build_image_result
 
@@ -189,16 +189,24 @@ def search_images(question, limit=3, mode="generic"):
 
     candidate_limit = (
         MAX_CONTRAST_CANDIDATES
-        if mode == "brochure"
+        if mode in {"brochure", "person"}
         else min(60, max(limit * 8, 20))
     )
+
+    person_filter = models.Filter(
+        must=[models.FieldCondition(
+            key="caption_verified",
+            match=models.MatchValue(value=True),
+        )]
+    ) if mode == "person" else None
 
     positive_query_started = time.perf_counter()
     results = client.query_points(
         collection_name=IMAGE_COLLECTION,
         query=query_vectors[0],
         limit=candidate_limit,
-        with_payload=True
+        with_payload=True,
+        query_filter=person_filter,
     ).points
     _perf("qdrant_positive_query", positive_query_started, candidates=len(results))
 

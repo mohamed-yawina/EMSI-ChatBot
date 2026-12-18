@@ -474,16 +474,44 @@ def chat(request: ChatRequest):
             image_search_failed = False
             try:
                 # The CLIP launcher confirms BGE-M3 release and safe RAM first.
-                candidates = (
-                    []
-                    if image_intent.person_target and not selected_documents
-                    else get_cached_images(image_intent.query, image_intent.mode)
-                )
+                candidates = get_cached_images(image_intent.query, image_intent.mode)
                 if image_intent.person_target:
+                    # A verified caption can retrieve an image even if the
+                    # text retriever ranked other pages. Add only extractive
+                    # text from that exact source/page; the identity guard
+                    # still requires the caption and role/name to agree.
+                    from app.rag.image_evidence import page_context
+
+                    person_documents = list(selected_documents)
+                    known_pages = {
+                        (str(doc.get("source", "")).casefold(), str(doc.get("page", "")))
+                        for doc in person_documents
+                    }
+                    for candidate in candidates:
+                        if candidate.get("caption_verified") is not True:
+                            continue
+                        page_key = (
+                            str(candidate.get("source", "")).casefold(),
+                            str(candidate.get("page", "")),
+                        )
+                        if page_key in known_pages:
+                            continue
+                        excerpt = page_context(
+                            str(candidate.get("source", "")),
+                            candidate.get("page"),
+                            image_intent.person_target,
+                        )
+                        if excerpt:
+                            person_documents.append({
+                                "source": candidate.get("source"),
+                                "page": candidate.get("page"),
+                                "content": excerpt,
+                            })
+                            known_pages.add(page_key)
                     images = [
                         image for image in candidates
                         if image_matches_person_evidence(
-                            image, selected_documents, image_intent.person_target
+                            image, person_documents, image_intent.person_target
                         )
                     ][:3]
                     if not images:

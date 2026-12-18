@@ -1,0 +1,20 @@
+[
+  {
+    "id": "image_6",
+    "source": "Brochure-EMSI.pdf",
+    "page": 5,
+    "path": "data/processed/Brochure-EMSI/images/page_5_image_1.jpeg",
+    "caption": "Mohammed El Rhabi — Directeur Général de l’EMSI",
+    "caption_verified": true,
+    "caption_provenance": {
+      "method": "manual_pdf_layout_review",
+      "document": "Brochure-EMSI.pdf",
+      "page": 5,
+      "evidence_text": "LE MOT DE MOHAMMED EL RHABI — Directeur Général de l’EMSI",
+      "visual_relationship": "Portrait directly above the adjacent name and title block in the left column.",
+      "coordinate_space": "approximate rendered page pixels (794 x 1058)",
+      "portrait_bbox": [101, 297, 275, 505],
+      "name_title_bbox": [128, 537, 237, 629]
+    }
+  }
+]
