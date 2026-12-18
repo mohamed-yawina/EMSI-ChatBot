@@ -241,3 +241,29 @@ def test_vision_route_rejects_anonymous_and_non_image_upload(api_context):
     assert invalid.status_code == 415
     assert other_user.status_code == 404
 
+
+def test_agentic_vision_binds_owned_upload_and_persists_answer(api_context, monkeypatch):
+    from app.services import agent_service, vision_service
+    from unittest.mock import Mock
+    api, make_token, store, _main, jwks_client = api_context
+    storage = Mock()
+    monkeypatch.setattr(vision_service, "get_private_image_storage", lambda: storage)
+    agent = Mock(return_value=agent_service.AgentResponse(status="ok", route="vision", answer="Observation",
+        tool_calls=1, iterations=1, actions=[agent_service.ActionSummary(tool="analyze_image", status="ok")]))
+    monkeypatch.setattr(agent_service, "run_conversation_agent", agent)
+    path = "/api/conversations/99000000-0000-4000-8000-000000000001/vision"
+    form = {"question": "Que vois-tu ?", "request_id": "99000000-0000-4000-8000-000000000002", "mode": "agentic"}
+    files = {"image": ("upload.png", png_bytes(), "image/png")}
+    denied = api.post(path, headers={"Authorization": f"Bearer {make_token('other')}"}, data=form, files=files)
+    assert denied.status_code == 404
+    agent.assert_not_called()
+    storage.upload.assert_not_called()
+    result = api.post(path, headers={"Authorization": f"Bearer {make_token()}"}, data=form, files=files)
+    assert result.status_code == 200
+    assert result.json()["agent"]["actions"][0]["tool"] == "analyze_image"
+    assert agent.call_args.kwargs["authorized_image"] == png_bytes()
+    assert agent.call_args.kwargs["user"].subject == "owner-123"
+    assert store.reply["content"] == "Observation"
+    storage.upload.assert_called_once()
+    jwks_client.close()
+

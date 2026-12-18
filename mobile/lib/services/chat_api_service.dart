@@ -9,7 +9,8 @@ import 'image_selection_service.dart';
 
 class ChatRequestException implements Exception {
   final String message;
-  const ChatRequestException(this.message);
+  final int? statusCode;
+  const ChatRequestException(this.message, {this.statusCode});
 
   @override
   String toString() => message;
@@ -54,8 +55,14 @@ class ChatApiService {
     String? accessToken,
     String? requestId,
     SelectedChatImage? attachment,
+    bool agentic = false,
   }) async {
     final persistent = conversationId != null;
+    if (agentic && !persistent) {
+      throw const ChatRequestException(
+        'Connectez-vous pour utiliser le mode agentique.',
+      );
+    }
     if (persistent &&
         (accessToken == null || accessToken.isEmpty || requestId == null)) {
       throw const ChatRequestException(
@@ -74,6 +81,7 @@ class ChatApiService {
     };
     if (persistent) {
       payload['request_id'] = requestId;
+      if (agentic) payload['mode'] = 'agentic';
     } else {
       payload['history'] = history;
     }
@@ -93,12 +101,13 @@ class ChatApiService {
               headers: headers,
               body: jsonEncode(payload),
             )
-            .timeout(const Duration(seconds: 240));
+            .timeout(Duration(seconds: agentic ? 330 : 240));
       } else {
         final multipart = http.MultipartRequest('POST', Uri.parse(endpoint))
           ..headers['Authorization'] = 'Bearer $accessToken'
           ..fields['question'] = question
           ..fields['request_id'] = requestId!;
+        if (agentic) multipart.fields['mode'] = 'agentic';
         multipart.files.add(
           http.MultipartFile.fromBytes(
             'image',
@@ -108,7 +117,7 @@ class ChatApiService {
         );
         final streamed = await _client
             .send(multipart)
-            .timeout(const Duration(seconds: 90));
+            .timeout(Duration(seconds: agentic ? 330 : 90));
         response = await http.Response.fromStream(streamed)
             .timeout(const Duration(seconds: 30));
       }
@@ -123,7 +132,10 @@ class ChatApiService {
     }
 
     if (response.statusCode != 200) {
-      throw ChatRequestException(_messageForStatus(response.statusCode));
+      throw ChatRequestException(
+        _messageForStatus(response.statusCode),
+        statusCode: response.statusCode,
+      );
     }
 
     final dynamic decoded;
@@ -158,15 +170,7 @@ class ChatApiService {
         final resolved = image.url;
         if (resolved.isNotEmpty &&
             !images.any((saved) => saved.url == resolved)) {
-          images.add(
-            ChatImage(
-              url: resolved,
-              source: image.source,
-              page: image.page,
-              caption: image.caption,
-              context: image.context,
-            ),
-          );
+          images.add(image);
         }
       }
     }
@@ -175,7 +179,95 @@ class ChatApiService {
       answer: (decoded['answer'] ?? 'Aucune réponse disponible.').toString(),
       sources: sources,
       images: images,
+      agent: AgentRun.fromJson(decoded['agent']),
     );
+  }
+
+  Future<ApprovalReview> proposeApproval({
+    required String conversationId,
+    required String accessToken,
+    required String requestId,
+  }) => _approvalRequest(
+    '$_baseUrl/api/conversations/$conversationId/approvals',
+    accessToken,
+    {
+      'request_id': requestId,
+      'action': {
+        'name': 'simulate_sensitive_action',
+        'description': 'Simuler une action sensible sans effet externe.',
+      },
+    },
+    conversationId,
+    requestId,
+  );
+
+  Future<ApprovalReview> decideApproval({
+    required ApprovalReview review,
+    required String accessToken,
+    required bool approve,
+  }) => _approvalRequest(
+    '$_baseUrl/api/conversations/${review.conversationId}/approvals/${review.id}/decision',
+    accessToken,
+    {
+      'request_id': review.requestId,
+      'action': review.action,
+      'decision': approve ? 'approved' : 'rejected',
+    },
+    review.conversationId,
+    review.requestId,
+    expectedId: review.id,
+  );
+
+  Future<ApprovalReview> _approvalRequest(
+    String endpoint,
+    String token,
+    Map<String, dynamic> payload,
+    String conversationId,
+    String requestId, {
+    String? expectedId,
+  }) async {
+    if (token.isEmpty) {
+      throw const ChatRequestException(
+        'Votre session a expiré.',
+        statusCode: 401,
+      );
+    }
+    try {
+      final response = await _client
+          .post(
+            Uri.parse(endpoint),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json; charset=utf-8',
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw ChatRequestException(
+          _messageForStatus(response.statusCode),
+          statusCode: response.statusCode,
+        );
+      }
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is! Map<String, dynamic>) throw const FormatException();
+      final review = ApprovalReview.fromJson(decoded);
+      if (review.conversationId != conversationId ||
+          review.requestId != requestId ||
+          (expectedId != null && review.id != expectedId) ||
+          review.description != (payload['action'] as Map)['description']) {
+        throw const FormatException();
+      }
+      return review;
+    } on TimeoutException {
+      throw const ChatRequestException(
+        'Délai dépassé. Résultat de la décision inconnu.',
+      );
+    } on http.ClientException {
+      throw const ChatRequestException('Connexion au serveur impossible.');
+    } on FormatException {
+      throw const ChatRequestException('Réponse d’approbation invalide.');
+    }
   }
 
   String _messageForStatus(int statusCode) => switch (statusCode) {
@@ -186,7 +278,9 @@ class ChatApiService {
       'La question ne peut pas être traitée. Reformulez-la puis réessayez.',
     413 => 'L\u2019image d\u00e9passe la limite de 5 Mo.',
     415 => 'Utilisez une image JPEG, PNG ou WebP.',
-    429 || 503 =>
+    409 => 'Cette demande est déjà traitée, expirée ou indisponible.',
+    429 => 'La limite Groq est atteinte. Réessayez dans quelques instants.',
+    503 =>
       'Le service est occupé pour le moment. Réessayez dans quelques instants.',
     500 || 502 =>
       'Le serveur a rencontré un problème. Réessayez dans quelques instants.',

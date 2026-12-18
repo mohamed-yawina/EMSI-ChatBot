@@ -201,6 +201,7 @@ def _groq_action(state: AgentState, eligible: dict[str, StructuredTool]) -> Tool
                           json=payload, timeout=httpx.Timeout(min(30.0, remaining)))
     if response.status_code == 429:
         rate_limit("groq_selector")
+        raise groq_service.GroqRateLimitError("Groq rate limited.", 503)
     if response.is_error:
         raise RuntimeError("selector_http_error")
     calls = response.json()["choices"][0]["message"]["tool_calls"]
@@ -245,7 +246,7 @@ def _select_action(state: AgentState, tools: dict[str, StructuredTool]) -> dict:
                 raise ValueError("invalid_tool_selection")
         except Exception as exc:
             logger.warning("Agent selector failed (%s)", type(exc).__name__)
-            errors.append(AgentError(code="selector_failed"))
+            errors.append(AgentError(code="rate_limited" if isinstance(exc, groq_service.GroqRateLimitError) else "selector_failed"))
     if action is None:
         unused = next((name for name in eligible if name not in attempted_names), None)
         if unused is not None:
@@ -464,7 +465,7 @@ def _document_response(state: AgentState, errors: list[AgentError]) -> tuple[str
         return answer, [SourceReference.model_validate(document) for document in cited], 1
     except Exception as exc:
         logger.warning("Agent generation failed (%s)", type(exc).__name__)
-        errors.append(AgentError(code="generation_failed"))
+        errors.append(AgentError(code="rate_limited" if isinstance(exc, groq_service.GroqRateLimitError) else "generation_failed"))
         return fallback, sources, 1
 
 

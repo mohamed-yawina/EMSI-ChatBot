@@ -11,6 +11,7 @@ import '../services/chat_api_service.dart';
 import '../services/conversation_repository.dart';
 import '../services/image_selection_service.dart';
 import '../widgets/chat_message_bubble.dart';
+import '../widgets/approval_dialog.dart';
 import '../widgets/chat_shell_widgets.dart';
 import '../widgets/personal_dashboard.dart';
 
@@ -67,6 +68,8 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isLoading = false;
   bool _isPickingImage = false;
   bool _includeImages = false;
+  bool _agentic = false;
+  bool _loadingAgentic = false;
   bool _isLoadingConversations = false;
   bool _conversationReloadQueued = false;
   bool _isCreatingConversation = false;
@@ -119,7 +122,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _createConversation() async {
     final repository = _repository;
-    if (repository == null || _isCreatingConversation) return;
+    if (repository == null ||
+        _isCreatingConversation ||
+        _isLoading ||
+        _isPickingImage) {
+      return;
+    }
     setState(() {
       _isCreatingConversation = true;
       _conversationsError = null;
@@ -214,8 +222,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _showDashboard() {
+    if (_isLoading || _isPickingImage) return;
     setState(() {
       _activeConversationId = null;
+      _selectedImage = null;
       _dashboardVisible = true;
       _transientChatVisible = false;
       _showArchived = false;
@@ -227,8 +237,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _showHistory() {
+    if (_isLoading || _isPickingImage) return;
     setState(() {
       _activeConversationId = null;
+      _selectedImage = null;
       _dashboardVisible = false;
       _transientChatVisible = false;
       _showArchived = false;
@@ -240,8 +252,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _showFavorites() {
+    if (_isLoading || _isPickingImage) return;
     setState(() {
       _activeConversationId = null;
+      _selectedImage = null;
       _dashboardVisible = false;
       _transientChatVisible = false;
       _showArchived = false;
@@ -253,8 +267,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _setArchivedFilter(bool value) {
+    if (_isLoading || _isPickingImage) return;
     setState(() {
       _activeConversationId = null;
+      _selectedImage = null;
       _dashboardVisible = false;
       _transientChatVisible = false;
       _showArchived = value;
@@ -267,7 +283,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _openConversation(ConversationSummary conversation) async {
     final repository = _repository;
-    if (repository == null || _isLoading) return;
+    if (repository == null || _isLoading || _isPickingImage) return;
     setState(() {
       _isLoadingMessages = true;
       _conversationsError = null;
@@ -287,6 +303,7 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       setState(() {
         _activeConversationId = conversation.id;
+        _selectedImage = null;
         _dashboardVisible = false;
         _transientChatVisible = false;
         _messages
@@ -398,12 +415,16 @@ class _ChatScreenState extends State<ChatScreen> {
     String question,
     String? requestId, {
     SelectedChatImage? attachment,
+    required bool agentic,
+    bool? includeImages,
   }) async {
     await _submitQuestion(
       question,
       retry: true,
       retryRequestId: requestId,
       attachment: attachment,
+      agentic: agentic,
+      includeImages: includeImages,
     );
   }
 
@@ -434,11 +455,15 @@ class _ChatScreenState extends State<ChatScreen> {
     bool retry = false,
     String? retryRequestId,
     SelectedChatImage? attachment,
+    bool? agentic,
+    bool? includeImages,
   }) async {
     if (_isLoading) return;
     final question = rawQuestion.trim();
     if (question.isEmpty) return;
     final requestId = retryRequestId ?? _newRequestId();
+    final agentMode = agentic ?? _agentic;
+    final imageMode = includeImages ?? _includeImages;
 
     _controller.clear();
     setState(() {
@@ -472,6 +497,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _selectedImage = null;
       }
       _isLoading = true;
+      _loadingAgentic = agentMode;
     });
     _scrollToBottom();
 
@@ -484,7 +510,8 @@ class _ChatScreenState extends State<ChatScreen> {
       final response = await _api.sendQuestion(
         question: question,
         history: _conversationMemory.messages,
-        includeImages: _includeImages,
+        includeImages: imageMode,
+        agentic: agentMode,
         conversationId: _activeConversationId,
         accessToken:
             widget.accessTokenProvider?.call() ??
@@ -501,20 +528,37 @@ class _ChatScreenState extends State<ChatScreen> {
             isUser: false,
             sources: response.sources,
             images: response.images,
+            agent: response.agent,
           ),
         );
       });
       if (_repository != null) await _loadConversations();
     } on ChatRequestException catch (error) {
-      _appendError(error.message, question, requestId, attachment);
+      _appendError(
+        error.message,
+        question,
+        requestId,
+        attachment,
+        agentMode,
+        imageMode,
+      );
     } on ConversationRepositoryException catch (error) {
-      _appendError(error.message, question, requestId, attachment);
+      _appendError(
+        error.message,
+        question,
+        requestId,
+        attachment,
+        agentMode,
+        imageMode,
+      );
     } catch (_) {
       _appendError(
         'Une erreur inattendue est survenue. Réessayez.',
         question,
         requestId,
         attachment,
+        agentMode,
+        imageMode,
       );
     } finally {
       if (mounted) {
@@ -529,6 +573,8 @@ class _ChatScreenState extends State<ChatScreen> {
     String question,
     String requestId,
     SelectedChatImage? attachment,
+    bool agentic,
+    bool includeImages,
   ) {
     if (!mounted) return;
     setState(() {
@@ -541,6 +587,8 @@ class _ChatScreenState extends State<ChatScreen> {
           retryRequestId: requestId,
           retryImageBytes: attachment?.bytes,
           retryImageMimeType: attachment?.mimeType,
+          retryAgentic: agentic,
+          retryIncludeImages: includeImages,
         ),
       );
     });
@@ -555,6 +603,43 @@ class _ChatScreenState extends State<ChatScreen> {
         .join();
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
+  String? get _accessToken =>
+      widget.accessTokenProvider?.call() ??
+      widget.supabaseClient?.auth.currentSession?.accessToken;
+
+  Future<void> _showApproval() async {
+    final conversation = _activeConversationId;
+    if (conversation == null || _isLoading) return;
+    final requestId = _newRequestId();
+    String token() {
+      final value = _accessToken;
+      if (value == null || value.isEmpty) {
+        throw const ChatRequestException(
+          'Votre session a expiré.',
+          statusCode: 401,
+        );
+      }
+      return value;
+    }
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ApprovalDialog(
+        propose: () => _api.proposeApproval(
+          conversationId: conversation,
+          accessToken: token(),
+          requestId: requestId,
+        ),
+        decide: (review, approve) => _api.decideApproval(
+          review: review,
+          accessToken: token(),
+          approve: approve,
+        ),
+      ),
+    );
   }
 
   void _scrollToBottom() {
@@ -784,6 +869,37 @@ class _ChatScreenState extends State<ChatScreen> {
     return Column(
       key: const ValueKey(_screenKey),
       children: [
+        if (_repository != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ChoiceChip(
+                  label: const Text('Classique'),
+                  selected: !_agentic,
+                  onSelected: _isLoading
+                      ? null
+                      : (_) => setState(() => _agentic = false),
+                ),
+                ChoiceChip(
+                  label: const Text('Agentique'),
+                  selected: _agentic,
+                  onSelected: _isLoading
+                      ? null
+                      : (_) => setState(() => _agentic = true),
+                ),
+                if (_agentic && _activeConversationId != null)
+                  TextButton.icon(
+                    onPressed: _isLoading ? null : _showApproval,
+                    icon: const Icon(Icons.verified_user_outlined),
+                    label: const Text('Tester une approbation'),
+                  ),
+              ],
+            ),
+          ),
         Expanded(
           child: _messages.isEmpty
               ? SingleChildScrollView(
@@ -798,7 +914,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   itemCount: _messages.length + (_isLoading ? 1 : 0),
                   itemBuilder: (context, index) {
                     if (index == _messages.length) {
-                      return const _LoadingMessage();
+                      return _LoadingMessage(agentic: _loadingAgentic);
                     }
                     final message = _messages[index];
                     return Center(
@@ -814,6 +930,8 @@ class _ChatScreenState extends State<ChatScreen> {
                               : () => _retryQuestion(
                                   message.retryQuestion!,
                                   message.retryRequestId,
+                                  agentic: message.retryAgentic,
+                                  includeImages: message.retryIncludeImages,
                                   attachment: message.retryImageBytes == null
                                       ? null
                                       : SelectedChatImage(
@@ -832,6 +950,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         ChatComposer(
           controller: _controller,
+          agentic: _agentic,
           isLoading: _isLoading,
           isPickingImage: _isPickingImage,
           includeImages: _includeImages,
@@ -974,7 +1093,8 @@ class _RenameConversationDialogState extends State<_RenameConversationDialog> {
 }
 
 class _LoadingMessage extends StatelessWidget {
-  const _LoadingMessage();
+  const _LoadingMessage({required this.agentic});
+  final bool agentic;
 
   @override
   Widget build(BuildContext context) {
@@ -997,7 +1117,9 @@ class _LoadingMessage extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Text(
-                'Recherche dans la brochure EMSI…',
+                agentic
+                    ? 'Requête agentique en cours…'
+                    : 'Recherche dans la brochure EMSI…',
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: colors.onSurfaceVariant),
               ),

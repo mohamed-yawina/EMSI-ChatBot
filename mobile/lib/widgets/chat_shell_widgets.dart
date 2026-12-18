@@ -985,6 +985,7 @@ class ChatComposer extends StatelessWidget {
     required this.onPickImage,
     required this.onRemoveImage,
     required this.selectedImage,
+    this.agentic = false,
   });
 
   final TextEditingController controller;
@@ -996,6 +997,7 @@ class ChatComposer extends StatelessWidget {
   final VoidCallback? onPickImage;
   final VoidCallback onRemoveImage;
   final SelectedChatImage? selectedImage;
+  final bool agentic;
 
   @override
   Widget build(BuildContext context) {
@@ -1145,29 +1147,29 @@ class ChatComposer extends StatelessWidget {
                             label: 'Réponse IA activée',
                             icon: Icons.auto_awesome_rounded,
                           ),
-                          Tooltip(
-                            message: 'Active la recherche facultative d’images dans la brochure.',
-                            child: FilterChip(
-                              avatar: Icon(
-                                includeImages
-                                    ? Icons.image_rounded
-                                    : Icons.image_outlined,
-                                size: 17,
+                          if (agentic)
+                            const _ModeChip(
+                              label: 'Visuels selon la demande',
+                              icon: Icons.image_outlined,
+                            )
+                          else
+                            Tooltip(
+                              message: 'Active la recherche facultative d’images dans la brochure.',
+                              child: FilterChip(
+                                avatar: Icon(
+                                  includeImages
+                                      ? Icons.image_rounded
+                                      : Icons.image_outlined,
+                                  size: 17,
+                                ),
+                                label: const Text('Recherche d’images'),
+                                selected: includeImages,
+                                onSelected: isLoading
+                                    ? null
+                                    : onIncludeImagesChanged,
+                                visualDensity: VisualDensity.compact,
                               ),
-                              label: const Text('Recherche d’images'),
-                              selected: includeImages,
-                              onSelected: isLoading
-                                  ? null
-                                  : onIncludeImagesChanged,
-                              visualDensity: VisualDensity.compact,
                             ),
-                          ),
-                          Text(
-                            'L’ajout d’images sera disponible dans une prochaine version.',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
                         ],
                       ),
                     ],

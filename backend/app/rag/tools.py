@@ -17,7 +17,7 @@ from app.security.redaction import redact_secrets
 
 
 logger = logging.getLogger(__name__)
-ToolStatus = Literal["ok", "no_evidence", "invalid_input", "busy", "unavailable"]
+ToolStatus = Literal["ok", "no_evidence", "invalid_input", "busy", "unavailable", "rate_limited"]
 
 
 class QuestionInput(BaseModel):
@@ -133,7 +133,9 @@ def create_rag_tools(*, authorized_image: bytes | None = None, history=()) -> tu
                            observation=observation)
         except vision_service.VisionInputError:
             return _result("invalid_input", "The attached image is invalid or exceeds upload limits.")
-        except vision_service.VisionProviderError:
+        except vision_service.VisionProviderError as exc:
+            if exc.status_code == 429:
+                return _result("rate_limited", "Vision provider is rate limited.")
             return _result("unavailable", "Image analysis is temporarily unavailable.")
         except Exception as exc:
             logger.warning("Vision tool failed (%s)", type(exc).__name__)

@@ -79,6 +79,40 @@ class ChatMessageBubble extends StatelessWidget {
                           ),
                         ),
                       MarkdownContent(data: message.text, color: foreground),
+                      if (message.agent case final agent?) ...[
+                        const SizedBox(height: 10),
+                        if (agent.rateLimited)
+                          Text(
+                            'Limite Groq atteinte — réponse partielle possible.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.error,
+                            ),
+                          ),
+                        if (agent.activities.isNotEmpty)
+                          Material(
+                            type: MaterialType.transparency,
+                            child: ExpansionTile(
+                              tilePadding: EdgeInsets.zero,
+                              title: Text(
+                                'Activité des outils (${agent.activities.length})',
+                              ),
+                              subtitle: Text(
+                                '${agent.iterations} itération(s)',
+                              ),
+                              children: [
+                                for (final activity in agent.activities)
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(activity.label),
+                                    subtitle: Text(
+                                      '${activity.outcome} · ${activity.documents} document(s), ${activity.images} image(s)',
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
                       if (message.images.isNotEmpty) ...[
                         const SizedBox(height: 14),
                         ImageGallery(images: message.images),

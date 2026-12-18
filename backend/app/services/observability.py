@@ -25,7 +25,7 @@ _OPERATIONS = {
 }
 _STATUSES = {
     "ok", "error", "partial", "no_evidence", "clarification", "unavailable",
-    "limit_reached", "invalid_input", "busy", "invalid_tool_result", "deadline_exceeded",
+    "limit_reached", "invalid_input", "busy", "invalid_tool_result", "deadline_exceeded", "rate_limited",
 }
 _TOOLS = {"search_documents", "search_images", "analyze_image"}
 _ROUTES = {"documents", "images", "documents_images", "vision", "vision_documents", "clarification"}
@@ -33,7 +33,7 @@ _ERROR_CODES = {
     "deadline_exceeded", "tool_budget_exhausted", "iteration_budget_exhausted",
     "invalid_tool_selection", "selector_failed", "duplicate_action", "invalid_tool_result",
     "tool_invalid_input", "tool_busy", "tool_unavailable", "invalid_evidence",
-    "generation_unverified", "generation_failed", "recursion_limit", "workflow_failed",
+    "generation_unverified", "generation_failed", "recursion_limit", "workflow_failed", "rate_limited", "tool_rate_limited",
 }
 _NUMBERS = {"latency_ms", "tool_calls", "iterations", "selector_calls", "generation_calls",
             "documents", "images", "citations", "http_status", "candidates"}

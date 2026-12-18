@@ -1,6 +1,7 @@
 ﻿"""Bounded, process-local approval workflow for an explicitly simulated action."""
 
 from threading import Lock
+from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import Literal
 from uuid import UUID, uuid4
@@ -31,6 +32,7 @@ class Approval(BaseModel):
     action: SimulatedAction
     status: ApprovalStatus = "pending"
     simulated: bool = False
+    expires_at: datetime
 
 
 class ApprovalState(TypedDict):
@@ -96,7 +98,8 @@ class ApprovalService:
             if len(self._records) >= self._capacity:
                 raise ApprovalUnavailable("Approval capacity reached.")
             approval = self._run(Approval(approval_id=uuid4(), conversation_id=conversation_id,
-                                          request_id=request_id, action=action))
+                                          request_id=request_id, action=action,
+                                          expires_at=datetime.now(timezone.utc) + timedelta(seconds=self._ttl)))
             self._records[approval.approval_id] = (user.subject, now + self._ttl, approval)
             return approval
 

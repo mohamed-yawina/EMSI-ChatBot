@@ -24,6 +24,10 @@ class GroqAPIError(RuntimeError):
         self.status_code = status_code
 
 
+class GroqRateLimitError(GroqAPIError):
+    pass
+
+
 def clean_text(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
@@ -389,7 +393,7 @@ def generate_answer(question: str, documents: list, history=None) -> str:
         if response.status_code == 429:
             rate_limit("groq_text")
             logger.warning("Groq returned HTTP 429 (quota/rate limit)")
-            raise GroqAPIError("Quota ou limite de débit Groq atteint. Réessayez plus tard.", 503)
+            raise GroqRateLimitError("Quota ou limite de débit Groq atteint. Réessayez plus tard.", 503)
         if response.status_code >= 400:
             logger.warning("Groq returned HTTP %s", response.status_code)
             raise GroqAPIError(f"Erreur HTTP Groq ({response.status_code}). Vérifiez le modèle et la requête.", 502)
