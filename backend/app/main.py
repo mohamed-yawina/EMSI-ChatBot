@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 import time
 from dotenv import load_dotenv
 from app.api.auth import router as auth_router
@@ -124,6 +124,7 @@ class ChatResponse(BaseModel):
     answer: str
     sources: list[dict]
     images: list[dict]
+    _image_search_failed: bool = PrivateAttr(default=False)
 
 
 # =====================================================
@@ -156,6 +157,7 @@ def _compute_rag_answer(
     history: tuple[dict[str, str], ...] = (),
     *,
     return_evidence: bool = False,
+    return_source_evidence: bool = False,
 ):
     from app.services.unavailable_answer import (
         has_explicit_admission_criteria,
@@ -360,6 +362,8 @@ def _compute_rag_answer(
         total_duration
     )
 
+    if return_source_evidence:
+        return answer, sources, source_documents
     if return_evidence:
         return answer, sources, selected_documents
     return answer, sources
@@ -468,10 +472,10 @@ def chat(request: ChatRequest):
 
         # 2. Recherche visuelle CLIP.
         images = []
+        image_search_failed = False
 
         if request.include_images and image_intent.requested:
             candidates = []
-            image_search_failed = False
             try:
                 # The CLIP launcher confirms BGE-M3 release and safe RAM first.
                 candidates = get_cached_images(image_intent.query, image_intent.mode)
@@ -602,11 +606,13 @@ def chat(request: ChatRequest):
                 answer = _answer_for_images(image_intent.mode, images)
 
         # 3. Réponse multimodale.
-        return ChatResponse(
+        response = ChatResponse(
             answer=answer,
             sources=sources,
             images=images
         )
+        response._image_search_failed = image_search_failed
+        return response
 
     except Exception as exc:
         from app.services.groq_service import GroqAPIError
