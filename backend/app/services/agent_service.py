@@ -9,6 +9,7 @@ import re
 import time
 import unicodedata
 from typing import Literal
+from uuid import UUID
 
 import httpx
 from langchain_core.tools import StructuredTool
@@ -20,7 +21,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing_extensions import TypedDict
 
 from app import main
-from app.rag.conversation import requested_campus_offerings, has_campus_offering_evidence
+from app.rag.conversation import (
+    requested_campus_offerings, has_campus_offering_evidence, normalize_history,
+    MAX_HISTORY_MESSAGES, MAX_HISTORY_CHARS, MAX_HISTORY_MESSAGE_CHARS,
+)
+from app.security.supabase_jwt import SupabaseIdentity
+from app.services.conversation_store import get_conversation_store
 from app.rag.image_evidence import image_candidate_decision, page_context
 from app.rag.image_intent import image_matches_person_evidence, resolve_image_intent
 from app.rag.ranking_policy import is_exhaustive_program_question, is_program_duration_question
@@ -47,6 +53,14 @@ class AgentLimits(BaseModel):
     max_tool_calls: int = Field(default=2, ge=0, le=4)
     max_iterations: int = Field(default=2, ge=0, le=4)
     timeout_seconds: float = Field(default=300, gt=0, le=300, allow_inf_nan=False)
+
+
+class MemoryLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_messages: int = Field(default=MAX_HISTORY_MESSAGES, ge=0, le=MAX_HISTORY_MESSAGES)
+    max_chars: int = Field(default=MAX_HISTORY_CHARS, ge=0, le=MAX_HISTORY_CHARS)
+    max_message_chars: int = Field(default=MAX_HISTORY_MESSAGE_CHARS, ge=1, le=MAX_HISTORY_MESSAGE_CHARS)
 
 
 class AgentError(BaseModel):
@@ -86,6 +100,7 @@ class AgentResponse(BaseModel):
 
 class AgentState(TypedDict):
     query: str
+    history: list[dict[str, str]]
     has_authorized_image: bool
     use_llm: bool
     use_react: bool
@@ -130,14 +145,14 @@ def _analysis(state: AgentState) -> dict:
         normalized,
     ):
         return {"route": "clarification", "clarification": "Veuillez joindre l'image à analyser."}
-    intent = resolve_image_intent(query)
+    intent = resolve_image_intent(query, state["history"])
     if intent.requested:
         ambiguous = re.search(r"\b(?:sa|son|ses)\s+(?:photos?|images?|portraits?)\b", normalized)
         bare_image = re.fullmatch(
             r"(?:(?:montre|affiche|donne)(?:[- ]moi)?\s+)?(?:(?:une?|la|le|des|les)\s+)?"
             r"(?:photos?|images?|portraits?|visuels?)\s*[.!?]*", normalized,
         )
-        if bare_image or (ambiguous and not intent.person_target):
+        if bare_image or (ambiguous and not intent.person_target and intent.mode == "generic"):
             return {"route": "clarification", "clarification": "Quelle personne ou quel sujet souhaitez-vous voir ?"}
         if state["use_react"] and re.search(r"\b(?:et|ainsi que)\s+(?:montre|affiche|donne|présente|presente)", normalized):
             return {"route": "documents_images", "plan": ["search_documents", "search_images"]}
@@ -247,12 +262,12 @@ def _select_action(state: AgentState, tools: dict[str, StructuredTool]) -> dict:
         proposed = action.question.strip()
         if _canonical_query(proposed) != _canonical_query(original):
             if action.tool == "search_images":
-                initial, revised = resolve_image_intent(original), resolve_image_intent(proposed)
+                initial, revised = resolve_image_intent(original, state["history"]), resolve_image_intent(proposed, state["history"])
                 if revised.requested and (revised.mode, revised.person_target) == (initial.mode, initial.person_target):
                     question = proposed
             else:
                 candidate = f"{original} — Recherche complémentaire : {proposed}"
-                if len(candidate) <= 1000 and requested_campus_offerings(candidate, ()) == requested_campus_offerings(original, ()):
+                if len(candidate) <= 1000 and requested_campus_offerings(candidate, state["history"]) == requested_campus_offerings(original, state["history"]):
                     question = candidate
     action = ToolAction(tool=action.tool, question=question)
     if any(previous.tool == action.tool and _canonical_query(previous.question) == _canonical_query(question)
@@ -300,10 +315,10 @@ def _matching_sources(evidence: list, citations: list[SourceReference]) -> bool:
             and {_source_key(item) for item in evidence} == {_source_key(item) for item in citations})
 
 
-def _valid_image(image: ImageEvidence, question: str) -> bool:
+def _valid_image(image: ImageEvidence, question: str, history=()) -> bool:
     if not image.url.startswith("/images/") or ".." in image.url.split("/"):
         return False
-    intent = resolve_image_intent(question)
+    intent = resolve_image_intent(question, history)
     payload = image.model_dump(exclude_none=True)
     if intent.person_target:
         context = page_context(image.source, image.page, intent.person_target)
@@ -333,7 +348,7 @@ def _validate_evidence(state: AgentState) -> dict:
                 and (not is_admission_question(state["query"]) or has_explicit_admission_criteria(payloads))
             )
             if valid:
-                if requested_campus_offerings(state["query"], ()):
+                if requested_campus_offerings(state["query"], state["history"]):
                     documents = result.documents
                     document_message = result.message
                     citations = [item for item in citations if _source_key(item) in {_source_key(image) for image in images}]
@@ -344,7 +359,7 @@ def _validate_evidence(state: AgentState) -> dict:
                     documents = documents[:8]
         elif name == "search_images":
             valid = _matching_sources(result.images, result.sources) and all(
-                _valid_image(image, state["query"]) for image in result.images
+                _valid_image(image, state["query"], state["history"]) for image in result.images
             )
             if valid:
                 unique_images = {image.url: image for image in [*images, *result.images]}
@@ -368,7 +383,7 @@ def _validate_evidence(state: AgentState) -> dict:
     missing = []
     for name in state["plan"]:
         if name == "search_documents":
-            campus = requested_campus_offerings(state["query"], ())
+            campus = requested_campus_offerings(state["query"], state["history"])
             sufficient = bool(documents)
             if state["use_react"] and sufficient:
                 if campus:
@@ -396,7 +411,7 @@ def _document_response(state: AgentState, errors: list[AgentError]) -> tuple[str
         return unavailable_answer(query), [], 0
     document_keys = {_source_key(doc) for doc in state["evidence"]}
     sources = [source for source in state["citations"] if _source_key(source) in document_keys]
-    if requested_campus_offerings(query, ()):
+    if requested_campus_offerings(query, state["history"]):
         # Preserve the classical campus-scope guard without regenerating its answer.
         return state["document_message"], sources, 0
     if state["use_react"] and "search_documents" in state["missing"]:
@@ -413,7 +428,7 @@ def _document_response(state: AgentState, errors: list[AgentError]) -> tuple[str
 
     documents = [document.model_dump(exclude_none=True) for document in state["evidence"]]
     try:
-        answer = groq_service.generate_answer(query, documents)
+        answer = groq_service.generate_answer(query, documents, **({"history": state["history"]} if state["history"] else {}))
         if _expired(state):
             errors.append(AgentError(code="deadline_exceeded"))
             return fallback, sources, 1
@@ -448,7 +463,7 @@ def _respond(state: AgentState) -> dict:
         return {"response": response}
 
     if route in {"images", "documents_images"}:
-        intent = resolve_image_intent(state["query"])
+        intent = resolve_image_intent(state["query"], state["history"])
         image_keys = {_source_key(image) for image in state["images"]}
         sources = [source for source in sources if _source_key(source) in image_keys]
         if state["images"]:
@@ -510,7 +525,7 @@ def _build_graph(tools: dict[str, StructuredTool]):
     return graph.compile()
 
 
-def run_agent(query: str, *, authorized_image: bytes | None = None, use_llm: bool = True, use_react: bool = True,
+def _run_agent(query: str, *, history=(), authorized_image: bytes | None = None, use_llm: bool = True, use_react: bool = True,
               use_mcp: bool = True,
               limits: AgentLimits | None = None) -> AgentResponse:
     """Run one bounded request. Upload ownership must already be verified by the caller.
@@ -524,7 +539,7 @@ def run_agent(query: str, *, authorized_image: bytes | None = None, use_llm: boo
         return AgentResponse(status="clarification", route="clarification", answer="Veuillez préciser votre question.")
     limits = limits or AgentLimits()
     state = {
-        "query": question, "has_authorized_image": authorized_image is not None, "use_llm": use_llm, "use_react": use_react,
+        "query": question, "history": list(history), "has_authorized_image": authorized_image is not None, "use_llm": use_llm, "use_react": use_react,
         "limits": limits, "deadline": time.monotonic() + limits.timeout_seconds,
         "route": "clarification", "plan": [], "clarification": "", "tool_results": {},
         "evidence": [], "images": [], "citations": [], "observation": None, "errors": [],
@@ -534,8 +549,8 @@ def run_agent(query: str, *, authorized_image: bytes | None = None, use_llm: boo
     }
     try:
         with tracing_context(enabled=False):
-            adapters = (create_mcp_tools(authorized_image=authorized_image, deadline=state["deadline"])
-                        if use_mcp else create_rag_tools(authorized_image=authorized_image))
+            adapters = (create_mcp_tools(authorized_image=authorized_image, deadline=state["deadline"], history=history)
+                        if use_mcp else create_rag_tools(authorized_image=authorized_image, history=history))
             tools = {tool.name: tool for tool in adapters}
             final = _build_graph(tools).invoke(state, config={"recursion_limit": RECURSION_LIMIT, "max_concurrency": 1})
         return final["response"]
@@ -549,3 +564,34 @@ def run_agent(query: str, *, authorized_image: bytes | None = None, use_llm: boo
                                  errors=[AgentError(code="deadline_exceeded")], tool_calls=None, generation_calls=None)
         return AgentResponse(status="unavailable", route="clarification", answer="Le service est temporairement indisponible.",
                              errors=[AgentError(code="workflow_failed")], tool_calls=None, generation_calls=None)
+
+
+def run_agent(query: str, *, authorized_image: bytes | None = None, use_llm: bool = True,
+              use_react: bool = True, use_mcp: bool = True,
+              limits: AgentLimits | None = None) -> AgentResponse:
+    return _run_agent(query, authorized_image=authorized_image, use_llm=use_llm,
+                      use_react=use_react, use_mcp=use_mcp, limits=limits)
+
+
+def run_conversation_agent(query: str, *, conversation_id: UUID, user: SupabaseIdentity,
+                           request_id: UUID | None = None, memory_limits: MemoryLimits | None = None,
+                           authorized_image: bytes | None = None, use_llm: bool = True,
+                           use_react: bool = True, use_mcp: bool = True,
+                           limits: AgentLimits | None = None) -> AgentResponse:
+    """Read bounded history for an already authenticated caller; never persist agent state."""
+    if not isinstance(user, SupabaseIdentity) or not user.subject:
+        raise ValueError("Authenticated identity required.")
+    store = get_conversation_store()
+    store.assert_owned(conversation_id, user.subject)
+    bounds = memory_limits or MemoryLimits()
+    history = []
+    if bounds.max_messages and bounds.max_chars:
+        rows = store.load_recent_messages(conversation_id, user.subject, limit=bounds.max_messages)
+        rows = [row for row in rows if request_id is None or str(row.get("client_request_id")) != str(request_id)]
+        history = normalize_history(
+            sorted(rows, key=lambda row: row["sequence_number"]),
+            max_messages=bounds.max_messages, max_chars=bounds.max_chars,
+            max_message_chars=bounds.max_message_chars,
+        )
+    return _run_agent(query, history=history, authorized_image=authorized_image, use_llm=use_llm,
+                      use_react=use_react, use_mcp=use_mcp, limits=limits)

@@ -98,5 +98,5 @@ class MCPToolClient:
         ) for tool in anyio.run(self.discover))
 
 
-def create_mcp_tools(*, authorized_image: bytes | None = None, deadline: float | None = None) -> tuple[StructuredTool, ...]:
-    return MCPToolClient(create_mcp_server(authorized_image=authorized_image), deadline=deadline).as_langchain_tools()
+def create_mcp_tools(*, authorized_image: bytes | None = None, deadline: float | None = None, history=()) -> tuple[StructuredTool, ...]:
+    return MCPToolClient(create_mcp_server(authorized_image=authorized_image, history=history), deadline=deadline).as_langchain_tools()

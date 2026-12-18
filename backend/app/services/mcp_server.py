@@ -26,9 +26,9 @@ def _mcp_result(result: ToolResult) -> CallToolResult:
     )
 
 
-def create_mcp_server(*, authorized_image: bytes | None = None) -> Server:
+def create_mcp_server(*, authorized_image: bytes | None = None, history=()) -> Server:
     """Construct an embedded server. The caller must authorize an upload first."""
-    tools = {tool.name: tool for tool in create_rag_tools(authorized_image=authorized_image)
+    tools = {tool.name: tool for tool in create_rag_tools(authorized_image=authorized_image, history=history)
              if tool.name in TOOL_NAMES}
     if set(tools) != set(TOOL_NAMES):
         raise RuntimeError("Incomplete RAG tool inventory.")

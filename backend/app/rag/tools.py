@@ -69,13 +69,13 @@ def _result(status: ToolStatus, message: str, **evidence) -> dict[str, Any]:
     return ToolResult(status=status, message=message, **evidence).model_dump(mode="json", exclude_none=True)
 
 
-def _search_documents(question: str) -> dict:
+def _search_documents(question: str, history=()) -> dict:
     if not main.rag_lock.acquire(blocking=False):
         return _result("busy", "Another retrieval is in progress. Retry later.")
     try:
         question = " ".join(question.split())
         answer, sources, documents = main._compute_rag_answer(
-            question, False, build_retrieval_query(question, ()),
+            question, False, build_retrieval_query(question, history), history=history,
             return_source_evidence=True,
         )
         return _result(
@@ -89,11 +89,11 @@ def _search_documents(question: str) -> dict:
         main.rag_lock.release()
 
 
-def _search_images(question: str) -> dict:
-    if not resolve_image_intent(question).requested:
+def _search_images(question: str, history=()) -> dict:
+    if not resolve_image_intent(question, history).requested:
         return _result("invalid_input", "Provide an explicit brochure image request.")
     try:
-        response = main.chat(main.ChatRequest(question=question, use_llm=False, include_images=True))
+        response = main.chat(main.ChatRequest(question=question, use_llm=False, include_images=True, history=list(history)))
         if response._image_search_failed:
             status = "unavailable"
         else:
@@ -108,12 +108,18 @@ def _search_images(question: str) -> dict:
         return _result("unavailable", "Image retrieval is temporarily unavailable.")
 
 
-def create_rag_tools(*, authorized_image: bytes | None = None) -> tuple[StructuredTool, ...]:
+def create_rag_tools(*, authorized_image: bytes | None = None, history=()) -> tuple[StructuredTool, ...]:
     """Create tools for one request; the caller must authorize any supplied upload first.
 
     Only the question is visible to the model. Image bytes come from the trusted
     caller, and these tools never accept a storage key, path or external URL.
     """
+    def search_documents(question: str) -> dict:
+        return _search_documents(question, history)
+
+    def search_images(question: str) -> dict:
+        return _search_images(question, history)
+
     def analyze_image(question: str) -> dict:
         if authorized_image is None:
             return _result("no_evidence", "No authorized image is attached to this request.")
@@ -137,8 +143,8 @@ def create_rag_tools(*, authorized_image: bytes | None = None) -> tuple[Structur
             args_schema=QuestionInput, handle_validation_error=invalid_input,
         )
         for function, name, description in (
-            (_search_documents, "search_documents", "Retrieve cited EMSI brochure passages. Returns up to eight grounded excerpts; does not generate an answer with an LLM."),
-            (_search_images, "search_images", "Find up to three grounded brochure images. Supply a complete explicit image request, including a person's name or role for portraits."),
+            (search_documents, "search_documents", "Retrieve cited EMSI brochure passages. Returns up to eight grounded excerpts; does not generate an answer with an LLM."),
+            (search_images, "search_images", "Find up to three grounded brochure images. Supply a complete explicit image request, including a person's name or role for portraits."),
             (analyze_image, "analyze_image", "Describe visible content in the authorized image attached to this request. Returns an observation without documentary citations."),
         )
     )

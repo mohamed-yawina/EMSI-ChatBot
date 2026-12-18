@@ -75,7 +75,11 @@ The server uses the existing RAG tool factory and their retrieval/vision locks. 
 
 Validation passed `pip check`, 51 targeted tests and 223 full-suite tests with one opt-in skip. The tests use actual in-memory MCP discovery and invocation with mocked retrieval/providers and cover the ReAct integration, invalid names and arguments, failure sanitization, timeout completion and isolation between authorized and unattached image sessions. The opt-in `backend/scripts/smoke_mcp_tools.py` exercises the live MCP path with existing Qdrant, Groq and a synthetic image while the normal heavy-work runner is stopped.
 
-Live smoke passed all checks: discovery of three tools, agent document retrieval with page 9 cited (29.15 s), verified portrait with page 5 provenance (16.05 s), missing-attachment rejection, and synthetic Groq Vision (HTTP 200). BGE-M3 release was confirmed before CLIP. The normal backend was restored. Mission 36 is validated; next milestone is scoped memory and human review.
+Live smoke passed all checks: discovery of three tools, agent document retrieval with page 9 cited (29.15 s), verified portrait with page 5 provenance (16.05 s), missing-attachment rejection, and synthetic Groq Vision (HTTP 200). BGE-M3 release was confirmed before CLIP. The normal backend was restored. Mission 36 is validated.
+
+### Mission 37 bounded conversational memory
+
+Offline validation passed: four memory regression tests and 227 full-suite tests (one opt-in skip). The authenticated internal agent entry point checks ownership before loading chronological Supabase history, excludes the current request, and bounds context to 10 messages, 4000 characters and 1000 per message by default. History is request-local reference context; direct and MCP tools retain documentary grounding. Live two-user isolation awaits authorized test data. Next milestone: human review with replay-safe decisions.
 
 ## Security requirements
 
