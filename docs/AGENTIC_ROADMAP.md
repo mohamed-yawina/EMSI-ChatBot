@@ -51,6 +51,22 @@ Execution is limited to two predetermined tool calls, one Groq answer generation
 
 Validation on 2026-12-18 passed `pip check`, 116 targeted tests and 204 full-suite tests (one opt-in skip). Live smoke used existing Qdrant collections, cached CPU models and `openai/gpt-oss-20b`. The program request cited page 9 in 15.70 s with one document tool call and one successful Groq generation. The verified portrait cited page 5 in 7.61 s, with confirmed BGE-M3 release and 6013 MiB available before CLIP. The next milestone is Mission 35, a bounded corrective retrieval/ReAct step with evidence and latency evaluation. Broader holdout and signed-in regression coverage remain pending.
 
+### Mission 35 bounded ReAct and corrective retrieval
+
+The graph selects a local LangChain tool using one Groq function call, executes it sequentially, validates source-linked evidence and evaluates missing modalities, catalog evidence, campus scope and lexical support before continuing or responding. The original query is retained for initial calls and documentary correction; image reformulations must preserve the requested category and portrait identity. The selector receives structured action outcomes and citation pages, without private image content or reasoning. The application rejects unknown and duplicate calls and falls back to the deterministic route if the selector fails. [Groq local tool calling](https://console.groq.com/docs/tool-use/local-tool-calling)
+
+`AgentLimits` defaults to two iterations and two tool calls (each capped at four), with the existing cooperative 300-second deadline and at most one grounded answer generation. The graph has an 18-step recursion guard. Additional calls only address missing evidence; exhausted budgets return a grounded refusal or a clearly incomplete response. `use_react=False` retains Mission 34 for comparison. Targeted tests passed 124 cases, full backend 212 with one opt-in skip, and `pip check` passed.
+
+Live comparison on 2026-12-18 used `openai/gpt-oss-20b`, existing Qdrant collections and cached CPU models. Groq selection succeeded for both positive cases.
+
+| Check | Mission 34 | Mission 35 |
+| --- | --- | --- |
+| Program catalog, page 9 | 15.70 s, correct | 14.18 s, correct, one tool and one selector call |
+| Verified director portrait, page 5 | 7.61 s, correct | 7.60 s, correct, one tool and one selector call |
+| Deputy director portrait | Offline rejection tested | 12.49 s, abstained, one executed tool and two selector calls; duplicate blocked |
+
+The positive cases retained their citations and the negative case returned no image or source. BGE-M3 release was confirmed before CLIP. These are single local measurements with variable model-load and provider latency. Successful corrective retrieval and multimodal switching are covered by offline tests; live held-out quality gains and authenticated regression coverage remain to be measured. Next milestone is scoped memory and human review with ownership and replay safeguards.
+
 ## Security requirements
 
 - Authenticate and check ownership before reading history, resolving a private upload or resuming a checkpoint. Keep Supabase RLS and the private bucket in place. Use server-controlled storage paths, short-lived signed URLs and server-only credentials.
