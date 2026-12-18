@@ -189,6 +189,7 @@ def test_persistent_chat_verifies_owner_persists_and_restores_five_exchange_hist
 
 
 def test_agentic_contract_persists_and_replays_without_inventing_activity(api_context, monkeypatch):
+    monkeypatch.setenv("EMSI_AGENTIC_ENABLED", "true")
     from app.services import agent_service
     from unittest.mock import Mock
     api, make_token, store, main, jwks_client = api_context
@@ -215,6 +216,7 @@ def test_agentic_contract_persists_and_replays_without_inventing_activity(api_co
 
 
 def test_agentic_rate_limit_is_retryable(api_context, monkeypatch):
+    monkeypatch.setenv("EMSI_AGENTIC_ENABLED", "true")
     from app.services import agent_service
     api, make_token, store, main, jwks_client = api_context
     monkeypatch.setattr(agent_service, "run_conversation_agent", lambda *args, **kwargs:
@@ -228,6 +230,7 @@ def test_agentic_rate_limit_is_retryable(api_context, monkeypatch):
 
 
 def test_authenticated_approval_contract_rejects_other_owner_and_replay(api_context, monkeypatch):
+    monkeypatch.setenv("EMSI_AGENTIC_ENABLED", "true")
     from app.services import approval_service as approval_module
     from app.api import conversations
     api, make_token, store, main, jwks_client = api_context
@@ -246,6 +249,31 @@ def test_authenticated_approval_contract_rejects_other_owner_and_replay(api_cont
     approved = api.post(decision_url, headers=headers, json=decision)
     assert approved.status_code == 200 and approved.json()["simulated"]
     assert api.post(decision_url, headers=headers, json=decision).status_code == 409
+    jwks_client.close()
+
+
+def test_agentic_rollout_disabled_without_side_effects(api_context, monkeypatch):
+    from app.services import agent_service
+    from unittest.mock import Mock
+    api, make_token, store, main, jwks_client = api_context
+    monkeypatch.delenv("EMSI_AGENTIC_ENABLED", raising=False)
+    agent = Mock()
+    monkeypatch.setattr(agent_service, "run_conversation_agent", agent)
+    headers = {"Authorization": f"Bearer {make_token()}"}
+    base = f"/api/conversations/{CONVERSATION_ID}"
+    disabled = api.post(f"{base}/chat", headers=headers, json={
+        "question": "Question", "request_id": str(REQUEST_ID), "mode": "agentic"})
+    assert disabled.status_code == 503 and disabled.json()["detail"]["code"] == "agentic_disabled"
+    approval = {"request_id": str(REQUEST_ID), "action": {
+        "name": "simulate_sensitive_action", "description": "Preview"}}
+    assert api.post(f"{base}/approvals", headers=headers, json=approval).status_code == 503
+    assert api.post(f"{base}/approvals/{uuid4()}/decision", headers=headers,
+                    json=dict(approval, decision="approved")).status_code == 503
+    assert store.events == []
+    agent.assert_not_called()
+    monkeypatch.setattr(main, "chat", lambda request: main.ChatResponse(answer="Classical", sources=[], images=[]))
+    assert api.post(f"{base}/chat", headers=headers, json={
+        "question": "Question", "request_id": str(REQUEST_ID)}).json()["answer"] == "Classical"
     jwks_client.close()
 
 

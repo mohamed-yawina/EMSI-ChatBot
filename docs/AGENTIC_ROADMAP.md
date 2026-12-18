@@ -136,6 +136,20 @@ Offline integration validated: Flutter analyze clean, 30 distinct affected Flutt
 
 The UI selects modes within a signed-in chat, renders completed tool activity and existing citations/visuals, preserves request IDs and modes on retry, and shows actual rate-limit and network errors. The explicit simulated approval dialog uses POST /api/conversations/{conversation_id}/approvals and /approvals/{approval_id}/decision scoped to the same conversation, stable request ID and exact action. Server expiry, ownership and replay guards remain authoritative. No external action is performed. Approval state is process-local and disappears on restart. Live signed-in browser and two-user checks remain pending before rollout.
 
+### Mission 43 release readiness
+
+The source release candidate passed the full backend suite (255 passed, one opt-in skipped) and full Flutter suite (31 passed), each executed once. Flutter analyze reported no issues and offline lockfile resolution succeeded without lockfile changes. Python pip check passed for both the running backend and disposable test environment, and all pinned/current manifest constraints were satisfied. Compose configuration passed quietly; backend, Flutter Web and Qdrant were healthy and the existing readiness check passed. Tests cover JWT verification, conversation ownership and replay, classical/agentic contracts, attachment isolation, simulated approvals, grounded retrieval, network/rate-limit failures and Flutter responsive integration.
+
+The missing rollout guard was corrected: EMSI_AGENTIC_ENABLED defaults to false, explicitly gates agentic chat/vision and simulated approval routes before any persistence or execution, and returns HTTP 503 with agentic_disabled while disabled. Flutter explains the disabled pilot and classical remains available. Enable only in controlled staging, using the server environment; disabling stops fresh agentic requests without changing stored history. Existing credentials and Qdrant volumes were preserved. The running backend conversation/agent source hashes differ from the current checkout despite matching requirements, and the running Web asset differs from the last local build (build configuration may also differ). Current readiness covers the existing stack; the latest release candidate has not been deployed.
+
+#### Pending live release validations
+
+- Build/version the candidate backend and Flutter images with the intended test configuration, verify code and asset identity, and confirm healthy startup with the existing Qdrant collections and cache. Record image digests and resolved dependencies.
+- With two authorized Supabase test users, validate JWT expiry, conversation/history and private upload RLS/ownership, cross-user rejection, request replay, and signed-in Flutter classical/agentic mode switching, grounded citations and multimodal responses.
+- Check actual agentic Groq/Qdrant retrieval on the reviewed portrait/laboratory/catalog/refusal cases and held-out questions. Confirm rate-limit fallback and sequential BGE-M3/CLIP behavior; repeat latency/resource measurements.
+- Exercise simulated approval expiry, rejection, approval, replay and restart failure through the deployed UI. Verify optional local/authorized telemetry exports only if enabled.
+- Verify backup/recovery, rollout flag rollback, and review CORS and anonymous rate limits before public exposure. No public rollout until the live gates pass.
+
 ## Deployment and rollback
 
 Keep Compose as the initial deployment. Use one heavy-work runner on the host to retain model exclusivity, with deadlines and backpressure. Before enabling extra API workers or replicas on the same host, enforce a shared scheduler or isolate the heavy runner. Stage with test Supabase/Groq configuration and a verified Qdrant backup, and pin deployable images and dependency versions when implementation begins.

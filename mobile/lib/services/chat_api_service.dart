@@ -133,7 +133,7 @@ class ChatApiService {
 
     if (response.statusCode != 200) {
       throw ChatRequestException(
-        _messageForStatus(response.statusCode),
+        _messageForResponse(response),
         statusCode: response.statusCode,
       );
     }
@@ -245,7 +245,7 @@ class ChatApiService {
           .timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) {
         throw ChatRequestException(
-          _messageForStatus(response.statusCode),
+          _messageForResponse(response),
           statusCode: response.statusCode,
         );
       }
@@ -268,6 +268,22 @@ class ChatApiService {
     } on FormatException {
       throw const ChatRequestException('Réponse d’approbation invalide.');
     }
+  }
+
+  String _messageForResponse(http.Response response) {
+    if (response.statusCode == 503) {
+      try {
+        final body = jsonDecode(utf8.decode(response.bodyBytes));
+        if (body is Map &&
+            body['detail'] is Map &&
+            body['detail']['code'] == 'agentic_disabled') {
+          return 'Le mode agentique est désactivé. Utilisez le mode classique.';
+        }
+      } on FormatException {
+        // Fall back to the ordinary service error for non-JSON responses.
+      }
+    }
+    return _messageForStatus(response.statusCode);
   }
 
   String _messageForStatus(int statusCode) => switch (statusCode) {

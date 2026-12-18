@@ -106,6 +106,43 @@ void main() {
     );
   });
 
+  test(
+    'disabled pilot reports classical fallback without retrying automatically',
+    () async {
+      var requests = 0;
+      final api = ChatApiService(
+        client: MockClient((_) async {
+          requests++;
+          return http.Response(
+            jsonEncode({
+              'detail': {'code': 'agentic_disabled'},
+            }),
+            503,
+          );
+        }),
+      );
+      await expectLater(
+        api.sendQuestion(
+          question: 'Question',
+          history: [],
+          includeImages: false,
+          agentic: true,
+          conversationId: 'conversation',
+          requestId: 'request',
+          accessToken: 'token',
+        ),
+        throwsA(
+          isA<ChatRequestException>().having(
+            (e) => e.message,
+            'message',
+            contains('mode classique'),
+          ),
+        ),
+      );
+      expect(requests, 1);
+    },
+  );
+
   testWidgets(
     'approval requires explicit decision and renders server outcome',
     (tester) async {

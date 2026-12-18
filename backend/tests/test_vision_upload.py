@@ -243,6 +243,7 @@ def test_vision_route_rejects_anonymous_and_non_image_upload(api_context):
 
 
 def test_agentic_vision_binds_owned_upload_and_persists_answer(api_context, monkeypatch):
+    monkeypatch.setenv("EMSI_AGENTIC_ENABLED", "true")
     from app.services import agent_service, vision_service
     from unittest.mock import Mock
     api, make_token, store, _main, jwks_client = api_context

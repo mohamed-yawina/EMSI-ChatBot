@@ -1,5 +1,6 @@
 """Authenticated chat endpoint that persists turns for an owned conversation."""
 
+import os
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -20,6 +21,11 @@ from app.services.conversation_store import (
 
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+def _require_agentic_enabled() -> None:
+    if os.getenv("EMSI_AGENTIC_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
+        raise HTTPException(status_code=503, detail={"code": "agentic_disabled"})
 
 
 class PersistentChatRequest(BaseModel):
@@ -55,6 +61,8 @@ def chat_in_conversation(
     """
     from app.main import ChatRequest, ChatResponse, ConversationTurn, chat
 
+    if request.mode == "agentic":
+        _require_agentic_enabled()
     try:
         store = get_conversation_store()
         store.assert_owned(conversation_id, user.subject)
@@ -181,6 +189,8 @@ def chat_with_uploaded_image(
     )
     from app.main import ChatResponse
 
+    if mode == "agentic":
+        _require_agentic_enabled()
     try:
         store = get_conversation_store()
         store.assert_owned(conversation_id, user.subject)
@@ -347,6 +357,7 @@ class ApprovalDecision(ApprovalProposal):
 @router.post("/{conversation_id}/approvals")
 def propose_approval(conversation_id: UUID, request: ApprovalProposal,
                      user: Annotated[SupabaseIdentity, Depends(require_authenticated_user)]):
+    _require_agentic_enabled()
     try:
         return approval_service.propose(user=user, conversation_id=conversation_id,
                                         request_id=request.request_id, action=request.action)
@@ -363,6 +374,7 @@ def propose_approval(conversation_id: UUID, request: ApprovalProposal,
 @router.post("/{conversation_id}/approvals/{approval_id}/decision")
 def decide_approval(conversation_id: UUID, approval_id: UUID, request: ApprovalDecision,
                     user: Annotated[SupabaseIdentity, Depends(require_authenticated_user)]):
+    _require_agentic_enabled()
     try:
         return approval_service.decide(user=user, conversation_id=conversation_id,
                                        request_id=request.request_id, approval_id=approval_id,
