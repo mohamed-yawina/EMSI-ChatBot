@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import TypedDict
 
 from app.security.supabase_jwt import SupabaseIdentity
+from app.security.redaction import redact_secrets
 from app.services.conversation_store import get_conversation_store
 
 ApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
@@ -66,7 +67,7 @@ class ApprovalService:
 
     @staticmethod
     def _authorize(user: SupabaseIdentity, conversation_id: UUID) -> None:
-        if not isinstance(user, SupabaseIdentity) or not user.subject:
+        if not isinstance(user, SupabaseIdentity) or not user.subject or not isinstance(conversation_id, UUID):
             raise ValueError("Authenticated identity required.")
         get_conversation_store().assert_owned(conversation_id, user.subject)
 
@@ -78,8 +79,10 @@ class ApprovalService:
     def propose(self, *, user: SupabaseIdentity, conversation_id: UUID,
                 request_id: UUID, action: SimulatedAction) -> Approval:
         self._authorize(user, conversation_id)
-        if not isinstance(action, SimulatedAction):
+        if not isinstance(action, SimulatedAction) or not isinstance(request_id, UUID):
             raise ValueError("Invalid simulated action.")
+        if redact_secrets(action.description) != action.description:
+            raise ValueError("Sensitive data is not permitted in approval descriptions.")
         with self._lock:
             now = monotonic()
             # Expired records can be evicted; their random approval IDs never resume.

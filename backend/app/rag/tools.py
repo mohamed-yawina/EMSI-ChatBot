@@ -10,9 +10,10 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import main
-from app.rag.conversation import build_retrieval_query
+from app.rag.conversation import build_retrieval_query, normalize_history
 from app.rag.image_intent import resolve_image_intent
 from app.services import vision_service
+from app.security.redaction import redact_secrets
 
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ class ToolResult(BaseModel):
 
 
 def _result(status: ToolStatus, message: str, **evidence) -> dict[str, Any]:
-    return ToolResult(status=status, message=message, **evidence).model_dump(mode="json", exclude_none=True)
+    return redact_secrets(ToolResult(status=status, message=message, **evidence).model_dump(mode="json", exclude_none=True))
 
 
 def _search_documents(question: str, history=()) -> dict:
@@ -114,18 +115,20 @@ def create_rag_tools(*, authorized_image: bytes | None = None, history=()) -> tu
     Only the question is visible to the model. Image bytes come from the trusted
     caller, and these tools never accept a storage key, path or external URL.
     """
+    history = tuple(redact_secrets(normalize_history(history)))
+
     def search_documents(question: str) -> dict:
-        return _search_documents(question, history)
+        return _search_documents(redact_secrets(question), history)
 
     def search_images(question: str) -> dict:
-        return _search_images(question, history)
+        return _search_images(redact_secrets(question), history)
 
     def analyze_image(question: str) -> dict:
         if authorized_image is None:
             return _result("no_evidence", "No authorized image is attached to this request.")
         try:
             mime_type, _, _, _ = vision_service.validate_image(authorized_image)
-            observation = vision_service.generate_image_answer(question, authorized_image, mime_type)
+            observation = vision_service.generate_image_answer(redact_secrets(question), authorized_image, mime_type)
             return _result("ok", "Visual observation only; documentary claims require document retrieval.",
                            observation=observation)
         except vision_service.VisionInputError:

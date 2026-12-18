@@ -359,3 +359,14 @@ def test_correction_cannot_substitute_a_different_portrait_identity(monkeypatch)
     assert result.status == "no_evidence" and result.images == result.sources == []
     assert result.errors[-1].code == "duplicate_action"
     search.assert_called_once()
+
+def test_corrective_selector_cannot_switch_campus(monkeypatch):
+    question = "Quels laboratoires au campus de Rabat ?"
+    _selector(monkeypatch, ("search_documents", question),
+              ("search_documents", "laboratoires au campus de Tanger"))
+    retrieve = Mock(return_value=[])
+    monkeypatch.setattr(isolated_retriever, "search_documents_isolated", retrieve)
+    result = agent_service.run_agent(question, use_llm=False)
+    assert result.tool_calls == 1 and result.status == "no_evidence"
+    assert result.errors[-1].code == "duplicate_action"
+    retrieve.assert_called_once()

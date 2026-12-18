@@ -87,3 +87,18 @@ def test_capacity_and_invalid_decision(context):
     with pytest.raises(ValueError):
         service.decide(**args, approval_id=pending.approval_id, decision="pending")
     assert service.decide(**args, approval_id=pending.approval_id, decision="approved").simulated
+
+def test_restart_cannot_resume_previous_approval(context):
+    service, _, args = context
+    pending = service.propose(**args)
+    restarted = module.ApprovalService()
+    with pytest.raises(module.ApprovalUnavailable):
+        restarted.decide(**args, approval_id=pending.approval_id, decision="approved")
+
+
+def test_secret_in_approval_description_is_rejected(context, monkeypatch):
+    service, _, args = context
+    secret = "test-only-sensitive-credential"
+    monkeypatch.setenv("GROQ_API_KEY", secret)
+    with pytest.raises(ValueError, match="Sensitive data"):
+        service.propose(**dict(args, action=module.SimulatedAction(description=secret)))

@@ -650,8 +650,7 @@ def search_documents(
                  "semantic_score": item["semantic_score"],
                  "lexical_score": item["lexical_score"],
                  "catalog_bonus": item["catalog_bonus"],
-                 "retrieval_origin": item["retrieval_origin"],
-                 "excerpt": item["content"][:180]}
+                 "retrieval_origin": item["retrieval_origin"]}
                 for rank, item in enumerate(documents, start=1)
             ],
             [

@@ -229,8 +229,7 @@ def _compute_rag_answer(
             [
                 {"id": document.get("id"), "page": document.get("page"),
                  "chunk_index": document.get("chunk_index"),
-                 "score": document.get("score"),
-                 "excerpt": str(document.get("content", ""))[:240]}
+                 "score": document.get("score")}
                 for document in selected_documents
             ],
         )

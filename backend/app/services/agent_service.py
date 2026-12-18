@@ -24,8 +24,10 @@ from app import main
 from app.rag.conversation import (
     requested_campus_offerings, has_campus_offering_evidence, normalize_history,
     MAX_HISTORY_MESSAGES, MAX_HISTORY_CHARS, MAX_HISTORY_MESSAGE_CHARS,
+    find_explicit_campus_names, resolve_campus_reference,
 )
 from app.security.supabase_jwt import SupabaseIdentity
+from app.security.redaction import redact_secrets
 from app.services.conversation_store import get_conversation_store
 from app.rag.image_evidence import image_candidate_decision, page_context
 from app.rag.image_intent import image_matches_person_evidence, resolve_image_intent
@@ -259,8 +261,13 @@ def _select_action(state: AgentState, tools: dict[str, StructuredTool]) -> dict:
     # First use of any modality retains the original request, including its scope.
     question = original
     if action.tool in attempted_names and action.tool != "analyze_image":
-        proposed = action.question.strip()
-        if _canonical_query(proposed) != _canonical_query(original):
+        proposed = redact_secrets(action.question.strip())
+        original_campuses = set(find_explicit_campus_names(original))
+        resolved_campus = resolve_campus_reference(original, state["history"])
+        if resolved_campus:
+            original_campuses.add(resolved_campus)
+        proposed_campuses = set(find_explicit_campus_names(proposed))
+        if proposed_campuses.issubset(original_campuses) and _canonical_query(proposed) != _canonical_query(original):
             if action.tool == "search_images":
                 initial, revised = resolve_image_intent(original, state["history"]), resolve_image_intent(proposed, state["history"])
                 if revised.requested and (revised.mode, revised.person_target) == (initial.mode, initial.person_target):
@@ -534,9 +541,10 @@ def _run_agent(query: str, *, history=(), authorized_image: bytes | None = None,
     retain their existing worker/provider timeouts and are never detached.
     """
     try:
-        question = QuestionInput(question=query).question
+        question = redact_secrets(QuestionInput(question=query).question)
     except ValidationError:
         return AgentResponse(status="clarification", route="clarification", answer="Veuillez préciser votre question.")
+    history = redact_secrets(list(history))
     limits = limits or AgentLimits()
     state = {
         "query": question, "history": list(history), "has_authorized_image": authorized_image is not None, "use_llm": use_llm, "use_react": use_react,
@@ -553,7 +561,7 @@ def _run_agent(query: str, *, history=(), authorized_image: bytes | None = None,
                         if use_mcp else create_rag_tools(authorized_image=authorized_image, history=history))
             tools = {tool.name: tool for tool in adapters}
             final = _build_graph(tools).invoke(state, config={"recursion_limit": RECURSION_LIMIT, "max_concurrency": 1})
-        return final["response"]
+        return AgentResponse.model_validate(redact_secrets(final["response"].model_dump()))
     except GraphRecursionError:
         return AgentResponse(status="limit_reached", route="clarification", answer="La limite d’exécution a été atteinte.",
                              errors=[AgentError(code="recursion_limit")], tool_calls=None, generation_calls=None)
@@ -579,7 +587,7 @@ def run_conversation_agent(query: str, *, conversation_id: UUID, user: SupabaseI
                            use_react: bool = True, use_mcp: bool = True,
                            limits: AgentLimits | None = None) -> AgentResponse:
     """Read bounded history for an already authenticated caller; never persist agent state."""
-    if not isinstance(user, SupabaseIdentity) or not user.subject:
+    if not isinstance(user, SupabaseIdentity) or not user.subject or not isinstance(conversation_id, UUID):
         raise ValueError("Authenticated identity required.")
     store = get_conversation_store()
     store.assert_owned(conversation_id, user.subject)

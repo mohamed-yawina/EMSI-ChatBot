@@ -85,6 +85,10 @@ Offline validation passed: four memory regression tests and 227 full-suite tests
 
 Offline validation passed: eight targeted approval tests and 235 full-suite tests (one opt-in skip). The isolated LangGraph approval service binds consent to an authenticated owner, conversation, request and immutable simulated action. Pending, approved, rejected and expired decisions are bounded by a process-local registry (128 entries, 300-second default TTL). A lock consumes approval before simulation and blocks concurrent replay. No external action or MCP write tool is exposed. Restart discards pending decisions; live two-user checks and durable multi-worker approval storage remain pending.
 
+### Mission 39 security audit
+
+Offline security validation passed (158 affected tests, 242 full-suite tests, one opt-in skip). Corrective retrieval cannot introduce a different campus; tools snapshot bounded history and redact known credentials, bearer/JWT tokens and signed URLs. Documentary prompts treat embedded instructions as untrusted, and raw passage excerpts were removed from diagnostics. Existing ownership, attachment isolation, MCP allowlists and approval binding remain enforced; restart rejects old approval IDs. Live Supabase two-user isolation is blocked by unavailable authorized test credentials. Public rollout and durable approval storage remain pending.
+
 ## Security requirements
 
 - Authenticate and check ownership before reading history, resolving a private upload or resuming a checkpoint. Keep Supabase RLS and the private bucket in place. Use server-controlled storage paths, short-lived signed URLs and server-only credentials.
