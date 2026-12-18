@@ -79,7 +79,11 @@ Live smoke passed all checks: discovery of three tools, agent document retrieval
 
 ### Mission 37 bounded conversational memory
 
-Offline validation passed: four memory regression tests and 227 full-suite tests (one opt-in skip). The authenticated internal agent entry point checks ownership before loading chronological Supabase history, excludes the current request, and bounds context to 10 messages, 4000 characters and 1000 per message by default. History is request-local reference context; direct and MCP tools retain documentary grounding. Live two-user isolation awaits authorized test data. Next milestone: human review with replay-safe decisions.
+Offline validation passed: four memory regression tests and 227 full-suite tests (one opt-in skip). The authenticated internal agent entry point checks ownership before loading chronological Supabase history, excludes the current request, and bounds context to 10 messages, 4000 characters and 1000 per message by default. History is request-local reference context; direct and MCP tools retain documentary grounding. Live two-user isolation awaits authorized test data.
+
+### Mission 38 bounded human approval
+
+Offline validation passed: eight targeted approval tests and 235 full-suite tests (one opt-in skip). The isolated LangGraph approval service binds consent to an authenticated owner, conversation, request and immutable simulated action. Pending, approved, rejected and expired decisions are bounded by a process-local registry (128 entries, 300-second default TTL). A lock consumes approval before simulation and blocks concurrent replay. No external action or MCP write tool is exposed. Restart discards pending decisions; live two-user checks and durable multi-worker approval storage remain pending.
 
 ## Security requirements
 
