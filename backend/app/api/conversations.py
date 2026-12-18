@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.api.auth import require_authenticated_user
+from app.services.observability import observe
 from app.security.supabase_jwt import SupabaseIdentity
 from app.services.conversation_store import (
     ConversationNotFound,
@@ -38,6 +39,7 @@ def _title_from_question(question: str) -> str:
 
 
 @router.post("/{conversation_id}/chat")
+@observe("conversation_chat")
 def chat_in_conversation(
     conversation_id: UUID,
     request: PersistentChatRequest,
@@ -143,6 +145,7 @@ def chat_in_conversation(
 
 
 @router.post("/{conversation_id}/vision")
+@observe("conversation_vision")
 def chat_with_uploaded_image(
     conversation_id: UUID,
     question: str = Form(min_length=1, max_length=1000),

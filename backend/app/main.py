@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, PrivateAttr
 import time
 from dotenv import load_dotenv
+from app.services.observability import observe
 from app.api.auth import router as auth_router
 from app.api.conversations import router as conversations_router
 
@@ -403,6 +404,7 @@ def get_cached_images(question: str, mode: str = "generic"):
     "/api/chat",
     response_model=ChatResponse
 )
+@observe("classical_chat")
 def chat(request: ChatRequest):
     question = " ".join(
         request.question.split()
@@ -563,9 +565,9 @@ def chat(request: ChatRequest):
                 # empêcher la réponse textuelle.
                 from app.rag.isolated_clip import ClipSearchDeferred
                 if isinstance(exc, ClipSearchDeferred):
-                    logger.warning("Recherche CLIP différée : %s", exc)
+                    logger.warning("Recherche CLIP différée")
                 else:
-                    logger.exception("Recherche CLIP indisponible")
+                    logger.warning("Recherche CLIP indisponible")
                 # Preserve the previous text fallback if image search cannot
                 # run, while keeping successful image-only requests lean.
                 if image_search_requested and not person_evidence_required:
@@ -616,9 +618,9 @@ def chat(request: ChatRequest):
     except Exception as exc:
         from app.services.groq_service import GroqAPIError
         if isinstance(exc, GroqAPIError):
-            logger.warning("Échec du fournisseur Groq : %s", exc)
+            logger.warning("Échec du fournisseur Groq : HTTP %s", exc.status_code)
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-        logger.exception(
+        logger.warning(
             "Erreur pendant le traitement RAG"
         )
 

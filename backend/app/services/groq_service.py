@@ -1,5 +1,6 @@
 ﻿"""Groq Chat Completions adapter; sends only retrieved brochure passages."""
 import logging
+from app.services.observability import observe, rate_limit
 import os
 import re
 import time
@@ -309,6 +310,7 @@ def _campus_enumeration_answer(question: str, documents: list) -> str | None:
     return "Je n'ai pas trouvé cette information dans les documents EMSI disponibles."
 
 
+@observe("groq_text")
 def generate_answer(question: str, documents: list, history=None) -> str:
     from app.services.unavailable_answer import (
         is_unavailable_answer,
@@ -385,6 +387,7 @@ def generate_answer(question: str, documents: list, history=None) -> str:
             logger.warning("Groq returned HTTP %s (authentication)", response.status_code)
             raise GroqAPIError("Authentification Groq refusée. Vérifiez GROQ_API_KEY.", 503)
         if response.status_code == 429:
+            rate_limit("groq_text")
             logger.warning("Groq returned HTTP 429 (quota/rate limit)")
             raise GroqAPIError("Quota ou limite de débit Groq atteint. Réessayez plus tard.", 503)
         if response.status_code >= 400:
@@ -410,10 +413,10 @@ def generate_answer(question: str, documents: list, history=None) -> str:
         )
         diagnostic_values = (
             elapsed,
-            finish_reason,
-            prompt_tokens,
-            completion_tokens,
-            reasoning_tokens,
+            finish_reason if finish_reason in ("stop", "length", "tool_calls", "content_filter") else "other",
+            prompt_tokens if type(prompt_tokens) is int else None,
+            completion_tokens if type(completion_tokens) is int else None,
+            reasoning_tokens if type(reasoning_tokens) is int else None,
             len(answer),
         )
         if finish_reason == "length":

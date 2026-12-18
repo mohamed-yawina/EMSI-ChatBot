@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 import json
 import logging
+from app.services.observability import observe
 import os
 import queue
 import subprocess
@@ -209,6 +210,7 @@ def _run_worker_locked(payload: dict) -> list[dict]:
     return images
 
 
+@observe("image_retrieval")
 def search_images_isolated(
     question: str,
     limit: int = 3,

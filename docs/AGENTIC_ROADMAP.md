@@ -99,6 +99,15 @@ Offline security validation passed (158 affected tests, 242 full-suite tests, on
 
 The reproducible five-case development benchmark completed 14 live requests. Both paths scored Recall@5 and nDCG@5 of 0.667, MRR@10 of 0.700, and 5/5 cold correctness. Both refused two unsupported requests and returned only seven verified images across positive runs. Agent warm program generation hit a Groq rate limit (6/7 overall correctness versus 7/7 classical). Two evaluator tests passed. See [evaluation report](EVALUATION_REPORT.md) for per-case metrics, timings, ground truth, reproduction and remaining holdout limitations.
 
+### Mission 41 structured observability
+
+Offline validation passed (195 affected tests). Classical chat, authenticated conversation chat/vision and agent requests inherit an opaque server-generated correlation ID across retrieval, provider and agent tool events. JSON events contain fixed operation/status/error codes, elapsed milliseconds, counts and iteration totals. Groq text, vision and selector HTTP 429 events use the same correlation. Request URLs and raw worker failures are excluded from application logging.
+
+- Default local logging uses the emsi.telemetry logger. Explicitly set EMSI_LANGSMITH_TELEMETRY=true to export completed metadata-only spans using the existing LangSmith SDK and configured endpoint/credentials. Raw graph tracing remains disabled; the exporter uses a bounded 128-event queue and a background worker. Errors or queue saturation drop events without affecting requests.
+- Explicitly set EMSI_MLFLOW_TRACKING=true when running evaluate_rag.py with the optional MLflow SDK installed. EMSI_MLFLOW_TRACKING_URI defaults to sqlite:///mlflow.db and accepts local file, SQLite or loopback HTTP tracking only. The runner exports numeric aggregates using fixed metric names and reports mlflow_tracked=false if unavailable. Neither integration requires a production dependency change or an external service for default operation.
+
+Optional export paths were tested with mocked clients and failure injection. No external telemetry endpoint was contacted, and live MLflow SDK/collector validation remains pending.
+
 ## Evaluation and observability
 
 - Use labeled query/citation pairs spanning campus ambiguity, program enumeration and durations, grounded admissions, missing facts, brochure images, visual confounders, portraits and French follow-ups. Include uploaded-image and authenticated isolation cases. Separate development and holdout examples.

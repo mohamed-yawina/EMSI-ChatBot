@@ -83,11 +83,13 @@ def run():
     from app.rag import isolated_clip, isolated_retriever
     from app.security.redaction import redact_secrets
     from app.services.agent_service import AgentLimits, run_agent
+    from app.services.evaluation_tracking import track_evaluation
 
     real_text = isolated_retriever.search_documents_isolated
     real_images = isolated_clip.search_images_isolated
     print(json.dumps({"benchmark": "mission40", "model": os.getenv("GROQ_MODEL", ""),
                       "cases": len(CASES), "max_agent_calls": 2}), flush=True)
+    rows = []
     for case in CASES:
         for mode in ("classical", "agentic"):
             isolated_clip.stop_clip_worker()
@@ -139,9 +141,12 @@ def run():
                     row = {"case": case["id"], "mode": mode, "phase": phase,
                            "status": "error", "error_type": type(exc).__name__,
                            "seconds": round(time.monotonic() - started, 3)}
+                rows.append(row)
                 print(json.dumps(redact_secrets(row), ensure_ascii=True), flush=True)
     isolated_clip.stop_clip_worker()
     isolated_retriever.release_persistent_model()
+    if os.getenv("EMSI_MLFLOW_TRACKING", "").strip().lower() in {"1", "true", "yes"}:
+        print(json.dumps({"mlflow_tracked": track_evaluation(rows)}), flush=True)
 
 
 if __name__ == "__main__":

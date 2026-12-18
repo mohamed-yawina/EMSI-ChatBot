@@ -323,10 +323,10 @@ def main():
                     )
                 print(json.dumps({"images": images}, ensure_ascii=False), flush=True)
             except Exception as exc:
-                print(f"Erreur CLIP : {exc}", file=sys.stderr, flush=True)
+                print("Erreur CLIP", file=sys.stderr, flush=True)
                 print(json.dumps({"error": "clip_search_failed"}), flush=True)
     except Exception as exc:
-        print(f"Erreur CLIP worker : {exc}", file=sys.stderr, flush=True)
+        print("Erreur CLIP worker", file=sys.stderr, flush=True)
         sys.exit(1)
 
 

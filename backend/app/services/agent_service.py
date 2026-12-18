@@ -36,6 +36,7 @@ from app.rag.tools import (
     DocumentEvidence, ImageEvidence, QuestionInput, SourceReference, ToolResult, create_rag_tools,
 )
 from app.services import groq_service
+from app.services.observability import emit, observe, rate_limit
 from app.services.mcp_client import create_mcp_tools
 from app.services.unavailable_answer import (
     has_explicit_admission_criteria, is_admission_question, is_unavailable_answer, unavailable_answer,
@@ -167,6 +168,7 @@ def _canonical_query(question: str) -> str:
     return " ".join(re.findall(r"\w+", "".join(c for c in normalized if not unicodedata.combining(c))))
 
 
+@observe("groq_selector")
 def _groq_action(state: AgentState, eligible: dict[str, StructuredTool]) -> ToolAction:
     model = os.getenv("GROQ_MODEL", groq_service.MODEL).strip()
     key = os.getenv("GROQ_API_KEY", "").strip()
@@ -197,6 +199,8 @@ def _groq_action(state: AgentState, eligible: dict[str, StructuredTool]) -> Tool
         raise TimeoutError("selector_deadline")
     response = httpx.post(groq_service.GROQ_URL, headers={"Authorization": f"Bearer {key}"},
                           json=payload, timeout=httpx.Timeout(min(30.0, remaining)))
+    if response.status_code == 429:
+        rate_limit("groq_selector")
     if response.is_error:
         raise RuntimeError("selector_http_error")
     calls = response.json()["choices"][0]["message"]["tool_calls"]
@@ -291,6 +295,7 @@ def _execute_tools(state: AgentState, tools: dict[str, StructuredTool]) -> dict:
     errors = list(state["errors"])
     if _expired(state):
         return {"pending": None, "errors": [*errors, AgentError(code="deadline_exceeded", tool=action.tool)]}
+    started = time.monotonic()
     results = dict(state["tool_results"])
     summary = ActionSummary(tool=action.tool, reformulated=action.question != state["query"], status="invalid_tool_result")
     try:
@@ -309,6 +314,9 @@ def _execute_tools(state: AgentState, tools: dict[str, StructuredTool]) -> dict:
     except Exception as exc:
         logger.warning("Agent tool %s failed (%s)", action.tool, type(exc).__name__)
         errors.append(AgentError(code="invalid_tool_result", tool=action.tool))
+    emit("agent_tool", tool=action.tool, status=summary.status,
+         latency_ms=round((time.monotonic() - started) * 1000, 2),
+         documents=summary.documents, images=summary.images, iterations=state["iterations"])
     return {"tool_results": results, "tool_calls": state["tool_calls"] + 1, "errors": errors,
             "attempted": [*state["attempted"], action], "actions": [*state["actions"], summary]}
 
@@ -532,6 +540,7 @@ def _build_graph(tools: dict[str, StructuredTool]):
     return graph.compile()
 
 
+@observe("agent_request")
 def _run_agent(query: str, *, history=(), authorized_image: bytes | None = None, use_llm: bool = True, use_react: bool = True,
               use_mcp: bool = True,
               limits: AgentLimits | None = None) -> AgentResponse:
@@ -581,6 +590,7 @@ def run_agent(query: str, *, authorized_image: bytes | None = None, use_llm: boo
                       use_react=use_react, use_mcp=use_mcp, limits=limits)
 
 
+@observe("conversation_agent")
 def run_conversation_agent(query: str, *, conversation_id: UUID, user: SupabaseIdentity,
                            request_id: UUID | None = None, memory_limits: MemoryLimits | None = None,
                            authorized_image: bytes | None = None, use_llm: bool = True,

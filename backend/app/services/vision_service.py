@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import logging
+from app.services.observability import observe, rate_limit
 import os
 from threading import Lock
 from urllib.parse import quote
@@ -141,6 +142,7 @@ def get_private_image_storage() -> PrivateImageStorage:
     )
 
 
+@observe("groq_vision")
 def generate_image_answer(
     question: str,
     data: bytes,
@@ -203,6 +205,7 @@ def generate_image_answer(
     if response.status_code in (401, 403):
         raise VisionProviderError("L'authentification du service Vision a échoué.", 503)
     if response.status_code == 429:
+        rate_limit("groq_vision")
         raise VisionProviderError("Le quota du service Vision est temporairement atteint.", 429)
     if response.is_error:
         logger.warning("Groq Vision returned HTTP %s", response.status_code)
