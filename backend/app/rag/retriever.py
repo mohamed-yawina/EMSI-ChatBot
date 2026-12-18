@@ -189,14 +189,16 @@ def keyword_score(
 
     for word in query_words:
 
-        if word in content_words:
+        if word in content_words or (
+            word.endswith("s") and word[:-1] in content_words
+        ) or word + "s" in content_words:
             matched += 1
             continue
 
         for synonyms in SYNONYMS.values():
             if word in synonyms:
                 if synonyms.intersection(content_words):
-                    matched += 1
+                    matched += 0.75
                 break
 
     return matched / len(query_words)

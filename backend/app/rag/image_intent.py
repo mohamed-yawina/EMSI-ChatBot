@@ -41,6 +41,8 @@ _EVENT_SUBJECT = re.compile(
     r"^(?:l\s+)?(?:evenement|conference|ceremonie|remise des diplomes|forum|"
     r"journee portes ouvertes)\b"
 )
+_LAB_WORDS = re.compile(r"\b(laboratoires?|labos?|ateliers?|salles?)\b")
+_LAB_SUBJECT = re.compile(r"^(?:(?:un|une|des|les|le|la)\s+)?" + _LAB_WORDS.pattern)
 _ROLE_EQUIVALENTS = {
     "dg": "directeur general",
     "general director": "directeur general",
@@ -68,7 +70,7 @@ def resolve_image_intent(question: str, history=()) -> ImageIntent:
     normalized = _norm(question).strip()
     requested = bool(_IMAGE_WORDS.search(normalized)) or bool(
         re.search(
-            r"\b(montre|affiche)\b.+\b(campus|batiment|ecole|laboratoire|labo|"
+            r"\b(montre|affiche)\b.+\b(campus|batiment|ecole|laboratoires?|labos?|ateliers?|salles?|"
             r"evenement|conference|ceremonie|forum)\b",
             normalized,
         )
@@ -101,7 +103,7 @@ def resolve_image_intent(question: str, history=()) -> ImageIntent:
             # A grammatical object beginning with an event is not evidence
             # that the request targets a person ("photo de la cérémonie...").
             person_target = None
-        elif re.match(r"^(?:campus|site|batiment|ecole|logo|ville|brochure|emsi)\b", person_target):
+        elif _LAB_SUBJECT.match(person_target) or re.match(r"^(?:campus|site|batiment|ecole|logo|ville|brochure|emsi)\b", person_target):
             person_target = None
         else:
             role = _PERSON_ROLES.search(person_target)
@@ -113,7 +115,7 @@ def resolve_image_intent(question: str, history=()) -> ImageIntent:
         mode = "event"
     elif re.search(r"\b(campus|site|implantation)\b", target):
         mode = "campus"
-    elif re.search(r"\b(laboratoire|labo|atelier|salle)\b", target):
+    elif _LAB_WORDS.search(target):
         mode = "laboratory"
     elif re.search(r"\b(brochure|document|documents)\b", target):
         mode = "brochure"

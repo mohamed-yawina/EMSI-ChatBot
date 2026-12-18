@@ -52,6 +52,7 @@ NEGATIVE_PROMPTS = {
     ),
     "laboratory": (
         "a graduation ceremony with people wearing caps and gowns",
+        "a posed group of graduates in academic robes at a diploma ceremony",
         "the exterior of a university campus building",
         "a decorative infographic, logo, or abstract brochure graphic",
     ),
@@ -250,15 +251,6 @@ def search_images(question, limit=3, mode="generic"):
                 "decision": "rejected_asset_quality_or_metadata",
             })
             continue
-        page_key = str(image.get("page"))
-        if page_key in used_pages:
-            diagnostics.append({
-                "id": str(result.id), "page": page_key,
-                "score": round(float(result.score), 4),
-                "decision": "rejected_duplicate_page",
-            })
-            continue
-
         image_id = str(result.id)
         if negative_prompts:
             scores = negative_scores.get(image_id)
@@ -277,23 +269,27 @@ def search_images(question, limit=3, mode="generic"):
                 "decision": "passed_to_page_evidence_filter",
             })
 
-        image_url = image["url"]
-        if image_url in used_urls:
-            continue
-
-        used_urls.add(image_url)
-        used_pages.add(page_key)
-
         images.append(image)
 
-        # Keep image galleries diverse and avoid showing several crops from a
-        # single brochure page as if they were separate subjects.
-        if len(used_pages) >= limit:
+    if negative_prompts:
+        # Favor images whose requested concept wins clearly over confounders.
+        images.sort(key=lambda image: image["score"] + image["visual_margin"], reverse=True)
+
+    selected = []
+    for image in images:
+        page_key = (str(image.get("source", "")).casefold(), str(image.get("page")))
+        image_url = image["url"]
+        if image_url in used_urls or (mode != "person" and page_key in used_pages):
+            continue
+        used_urls.add(image_url)
+        used_pages.add(page_key)
+        selected.append(image)
+        if len(selected) >= limit:
             break
 
     _perf("candidate_filtering", filtering_started,
-          candidates=len(results), retained=len(images), decisions=len(diagnostics))
-    return images
+          candidates=len(results), retained=len(selected), decisions=len(diagnostics))
+    return selected
 
 
 # =====================================================

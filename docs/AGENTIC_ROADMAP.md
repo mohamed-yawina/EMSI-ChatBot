@@ -48,6 +48,21 @@ The working tree contains in-progress intent recognition, verified-caption filte
 - Measure cold and warm end-to-end latency (p50/p95), peak process/container memory, retrieval and model-load duration, RAM deferrals, provider calls, tool calls and timeouts. Test text-to-image and image-to-text switching and burst traffic on the CPU-only 16 GB host. Run offline unit and contract checks first, then opt-in live checks against test services.
 - Correlate structured timings and outcome codes using opaque request/run IDs. Record graph route, evidence counts, tool names, fallback reasons and model transitions. Exclude prompts, raw excerpts, unredacted user data, uploads, tokens, signed URLs and hidden reasoning from traces. Add redaction tests before exporting any telemetry.
 
+### Mission 32 retrieval smoke set
+
+Run the following French prompts sequentially against `/api/chat` with `use_llm: false` and images enabled for the visual requests. Record returned pages, visually inspect each image, check abstentions and measure elapsed wall-clock time. The baseline is a single local run on 2026-12-18, so timings include model loads, cache state and host activity.
+
+| Prompt | Expected evidence | Baseline | Revised |
+| --- | --- | --- | --- |
+| Montre-moi une photo des laboratoires. | Laboratory equipment or activities with same-page citations. Graduation pictures must be rejected. | 3/3 relevant returned (pages 32, 31, 14), but page 7 graduation accepted among candidates. 19.47 s. | 3/3 relevant (14, 32, 31), graduation absent from retained candidates. 16.76 s. |
+| Quelles sont toutes les filieres proposees par EMSI ? | Curriculum catalog with all six programs, page 9. | Page 9 retrieved, 20.80 s. | Same eight source pages, including 9, 32.18 s. |
+| Quels sont les frais admission ? | Refusal without unsupported admission criteria. | Refused, 1.62 s. | Refused, 0.93 s. |
+| Montre-moi le portrait du directeur general. | Verified portrait, page 5. | Correct, 17.74 s. | Correct, 15.82 s. |
+| Montre-moi le portrait du directeur adjoint. | Abstain without verified identity evidence. | Abstained, 26.26 s. | Abstained, 26.52 s. |
+| Montre-moi des images des laboratoires de EMSI. | Relevant laboratory photos. | Untested. | Same three relevant assets, 2.23 s with warm worker. |
+
+The earlier signed-in Flutter laboratory result was 2/3 relevant. Baseline logs classify the plural laboratory request as generic and accept the graduation candidate at similarity 0.2259 and generic margin 0.0694. Its page contains a laboratory mention alongside other topics. Revised retrieval routes laboratory variants to category contrast, prioritizes similarity plus contrast, and requires topical page evidence and a confidence margin. Text ranking retains the existing dense and lexical weights, with full credit for exact or simple plural matches and partial credit for broader synonyms. The rebuilt image resolved newer versions from the existing unpinned requirements. This is a small development set with uncontrolled timing conditions. Broader holdout coverage, a signed-in regression check and repeated cold/warm measurements remain necessary for distribution-level claims.
+
 ## Deployment and rollback
 
 Keep Compose as the initial deployment. Use one heavy-work runner on the host to retain model exclusivity, with deadlines and backpressure. Before enabling extra API workers or replicas on the same host, enforce a shared scheduler or isolate the heavy runner. Stage with test Supabase/Groq configuration and a verified Qdrant backup, and pin deployable images and dependency versions when implementation begins.

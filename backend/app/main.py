@@ -539,8 +539,7 @@ def chat(request: ChatRequest):
                             continue
                         image = dict(candidate)
                         relevant_images.append(image)
-                    # The CLIP worker sorts by score and keeps one candidate
-                    # per page; retain that order and cap the UI gallery.
+                    # Retain contrast-aware ranking and cap the grounded gallery.
                     images = select_diverse_images(relevant_images, limit=3)
                     logger.info("CLIP décisions candidats : mode=%s, décisions=%s",
                                 image_intent.mode, candidate_diagnostics)

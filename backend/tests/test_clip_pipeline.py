@@ -479,6 +479,66 @@ def test_text_request_and_laboratory_image_intent_remain_distinct():
     assert laboratory.person_target is None
 
 
+@pytest.mark.parametrize("question", [
+    "Montre-moi une photo des laboratoires.",
+    "Montre les labos EMSI",
+    "Photo du laboratoire de recherche",
+    "Photo de la salle informatique",
+])
+def test_laboratory_variants_use_specific_contrast(question):
+    intent = resolve_image_intent(question)
+    assert intent.requested and intent.mode == "laboratory"
+    assert intent.person_target is None
+
+
+def test_laboratory_gallery_rejects_ambiguous_high_similarity(monkeypatch):
+    candidates = [
+        {"id": str(i), "source": "brochure.pdf", "page": i,
+         "url": f"/images/{i}.jpg", "score": score, "visual_margin": margin}
+        for i, score, margin in [(1, 0.34, 0.005), (2, 0.30, 0.06), (3, 0.28, 0.04)]
+    ]
+    monkeypatch.setattr(main, "get_cached_images", Mock(return_value=candidates))
+    monkeypatch.setattr(image_evidence, "page_context", lambda *args: "Nos laboratoires modernes.")
+    response = TestClient(main.app).post("/api/chat", json={
+        "question": "Montre-moi une photo des laboratoires.",
+        "include_images": True, "use_llm": False,
+    })
+    assert response.status_code == 200
+    assert [image["page"] for image in response.json()["images"]] == [2, 3]
+
+
+def test_clip_reranks_before_page_deduplication(monkeypatch):
+    client = Mock()
+    positives = [Mock(id="ambiguous", score=0.34, payload={}),
+                 Mock(id="clear", score=0.30, payload={})]
+    negatives = [Mock(id="ambiguous", score=0.335), Mock(id="clear", score=0.24)]
+    client.query_points.side_effect = [Mock(points=positives)] + [
+        Mock(points=negatives) for _ in clip_worker.NEGATIVE_PROMPTS["laboratory"]
+    ]
+    monkeypatch.setattr(clip_worker, "_QDRANT_CLIENT", client)
+    monkeypatch.setattr(clip_worker, "encode_questions", lambda prompts, device: [[1.0]] * len(prompts))
+    monkeypatch.setattr(clip_worker, "build_image_result", lambda payload, score, result_id: {
+        "id": result_id, "source": "brochure.pdf", "page": 1,
+        "url": f"/images/{result_id}.jpg", "score": score,
+    })
+    images = clip_worker.search_images("photo laboratoire", limit=1, mode="laboratory")
+    assert [image["id"] for image in images] == ["clear"]
+
+
+def test_generic_image_requires_a_documentary_word_match(monkeypatch):
+    monkeypatch.setattr(image_evidence, "page_context", lambda *args: "Une formation en transport.")
+    intent = ImageIntent(True, "photo port", mode="generic")
+    candidate = {"source": "brochure.pdf", "page": 1, "score": 0.35, "visual_margin": 0.08}
+    assert image_candidate_decision(candidate, intent, [])[2] == "page_context_not_topical"
+
+
+def test_portrait_with_lab_role_still_requires_person_identity():
+    intent = resolve_image_intent("Montre-moi le portrait du directeur du laboratoire")
+    assert intent.mode == "person"
+    assert intent.person_target == "directeur"
+    assert not image_matches_person_evidence({"caption_verified": False}, [], intent.person_target)
+
+
 def test_image_page_context_and_clip_floor_are_used_without_text_retrieval_match(monkeypatch):
     monkeypatch.setenv("EMSI_CLIP_MIN_SCORE", "0.20")
     context = page_context("Brochure-EMSI.pdf", 6, "campus EMSI")
