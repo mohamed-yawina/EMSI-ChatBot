@@ -990,6 +990,8 @@ class ChatComposer extends StatelessWidget {
     this.listening = false,
     this.onMicrophone,
     this.onManualEdit,
+    this.showCamera = false,
+    this.onCaptureImage,
   });
 
   final TextEditingController controller;
@@ -1006,6 +1008,8 @@ class ChatComposer extends StatelessWidget {
   final bool listening;
   final VoidCallback? onMicrophone;
   final ValueChanged<String>? onManualEdit;
+  final bool showCamera;
+  final VoidCallback? onCaptureImage;
 
   @override
   Widget build(BuildContext context) {
@@ -1025,7 +1029,8 @@ class ChatComposer extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 920),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final compact = constraints.maxWidth < 400;
+                  final compact =
+                      constraints.maxWidth < (showCamera ? 500 : 400);
                   final micButton = IconButton.filledTonal(
                     key: const ValueKey('voice-microphone'),
                     tooltip: onMicrophone == null
@@ -1033,7 +1038,9 @@ class ChatComposer extends StatelessWidget {
                         : listening
                         ? 'Arrêter la dictée'
                         : 'Dicter en français',
-                    onPressed: isLoading ? null : onMicrophone,
+                    onPressed: isLoading || isPickingImage
+                        ? null
+                        : onMicrophone,
                     icon: listening
                         ? const SizedBox(
                             width: 24,
@@ -1061,6 +1068,16 @@ class ChatComposer extends StatelessWidget {
                           : const Icon(Icons.add_photo_alternate_outlined),
                     ),
                   );
+                  final cameraButton = IconButton.filledTonal(
+                    key: const ValueKey('capture-image-button'),
+                    tooltip: onCaptureImage == null
+                        ? 'Appareil photo indisponible sur cette plateforme'
+                        : 'Prendre une photo',
+                    onPressed: isLoading || isPickingImage
+                        ? null
+                        : onCaptureImage,
+                    icon: const Icon(Icons.photo_camera_outlined),
+                  );
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1069,6 +1086,7 @@ class ChatComposer extends StatelessWidget {
                           alignment: Alignment.centerLeft,
                           child: Container(
                             margin: const EdgeInsets.only(bottom: 8),
+                            constraints: const BoxConstraints(maxWidth: 320),
                             padding: const EdgeInsets.all(7),
                             decoration: BoxDecoration(
                               color: colors.surfaceContainerLow,
@@ -1076,33 +1094,64 @@ class ChatComposer extends StatelessWidget {
                               border: Border.all(color: colors.outlineVariant),
                             ),
                             child: Row(
-                              mainAxisSize: MainAxisSize.min,
+                              mainAxisSize: MainAxisSize.max,
                               children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Image.memory(
-                                    selectedImage!.bytes,
-                                    width: 54,
-                                    height: 54,
-                                    fit: BoxFit.cover,
+                                SizedBox(
+                                  width: 54,
+                                  height: 54,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.memory(
+                                      selectedImage!.bytes,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => const Center(
+                                        child: Icon(
+                                          Icons.broken_image_outlined,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 9),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 140,
-                                  ),
+                                Expanded(
                                   child: Text(
                                     selectedImage!.fileName,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                IconButton(
-                                  key: const ValueKey('remove-selected-image'),
-                                  tooltip: 'Retirer l’image',
-                                  onPressed: isLoading ? null : onRemoveImage,
-                                  icon: const Icon(Icons.close_rounded),
+                                if (selectedImage!.source ==
+                                        ChatImageSource.camera &&
+                                    showCamera)
+                                  SizedBox(
+                                    width: 48,
+                                    height: 48,
+                                    child: IconButton(
+                                      key: const ValueKey(
+                                        'retake-image-button',
+                                      ),
+                                      tooltip: 'Reprendre la photo',
+                                      onPressed: isLoading || isPickingImage
+                                          ? null
+                                          : onCaptureImage,
+                                      icon: const Icon(
+                                        Icons.cameraswitch_outlined,
+                                      ),
+                                    ),
+                                  ),
+                                SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: IconButton(
+                                    key: const ValueKey(
+                                      'remove-selected-image',
+                                    ),
+                                    tooltip: 'Retirer l’image',
+                                    onPressed: isLoading || isPickingImage
+                                        ? null
+                                        : onRemoveImage,
+                                    icon: const Icon(Icons.close_rounded),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1112,6 +1161,7 @@ class ChatComposer extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           if (!compact) imageButton,
+                          if (!compact && showCamera) cameraButton,
                           if (!compact && showVoice) micButton,
                           if (!compact) const SizedBox(width: 7),
                           Expanded(
@@ -1139,7 +1189,9 @@ class ChatComposer extends StatelessWidget {
                               height: 52,
                               width: 52,
                               child: FilledButton(
-                                onPressed: isLoading ? null : onSend,
+                                onPressed: isLoading || isPickingImage
+                                    ? null
+                                    : onSend,
                                 style: FilledButton.styleFrom(
                                   padding: EdgeInsets.zero,
                                   shape: RoundedRectangleBorder(
@@ -1165,7 +1217,11 @@ class ChatComposer extends StatelessWidget {
                           alignment: Alignment.centerLeft,
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
-                            children: [imageButton, if (showVoice) micButton],
+                            children: [
+                              imageButton,
+                              if (showCamera) cameraButton,
+                              if (showVoice) micButton,
+                            ],
                           ),
                         ),
                       const SizedBox(height: 8),

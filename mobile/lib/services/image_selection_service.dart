@@ -1,23 +1,29 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 
 const int maxChatImageBytes = 5 * 1024 * 1024;
+
+enum ChatImageSource { gallery, camera }
 
 class SelectedChatImage {
   const SelectedChatImage({
     required this.bytes,
     required this.mimeType,
     required this.fileName,
+    this.source = ChatImageSource.gallery,
   });
 
   final Uint8List bytes;
   final String mimeType;
   final String fileName;
+  final ChatImageSource source;
 }
 
 abstract interface class ChatImagePicker {
-  Future<SelectedChatImage?> pickImage();
+  bool get supportsCamera;
+  Future<SelectedChatImage?> pickImage({
+    ChatImageSource source = ChatImageSource.gallery,
+  });
 }
 
 class PlatformChatImagePicker implements ChatImagePicker {
@@ -27,9 +33,32 @@ class PlatformChatImagePicker implements ChatImagePicker {
   final ImagePicker _picker;
 
   @override
-  Future<SelectedChatImage?> pickImage() async {
-    final selected = await _picker.pickImage(source: ImageSource.gallery);
+  bool get supportsCamera =>
+      kIsWeb || defaultTargetPlatform == TargetPlatform.android;
+
+  @override
+  Future<SelectedChatImage?> pickImage({
+    ChatImageSource source = ChatImageSource.gallery,
+  }) async {
+    final camera = source == ChatImageSource.camera;
+    if (camera && !supportsCamera) {
+      throw const FormatException(
+        'Appareil photo indisponible sur cette plateforme.',
+      );
+    }
+    final selected = await _picker.pickImage(
+      source: camera ? ImageSource.camera : ImageSource.gallery,
+      preferredCameraDevice: CameraDevice.rear,
+      maxWidth: camera ? 2048 : null,
+      maxHeight: camera ? 2048 : null,
+      imageQuality: camera ? 85 : null,
+      requestFullMetadata: false,
+    );
     if (selected == null) return null;
+    final length = await selected.length();
+    if (length <= 0 || length > maxChatImageBytes) {
+      throw const FormatException('L’image doit faire au maximum 5 Mo.');
+    }
     final bytes = await selected.readAsBytes();
     if (bytes.isEmpty || bytes.length > maxChatImageBytes) {
       throw const FormatException('L’image doit faire au maximum 5 Mo.');
@@ -42,6 +71,7 @@ class PlatformChatImagePicker implements ChatImagePicker {
       bytes: bytes,
       mimeType: mime,
       fileName: _safeDisplayName(selected.name),
+      source: source,
     );
   }
 }

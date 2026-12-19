@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -551,7 +552,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _pickImage() async {
+  Future<void> _pickImage({
+    ChatImageSource source = ChatImageSource.gallery,
+  }) async {
+    if (_isLoading || _isPickingImage) return;
     final token =
         widget.accessTokenProvider?.call() ??
         widget.supabaseClient?.auth.currentSession?.accessToken;
@@ -559,13 +563,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _showNotice('Connectez-vous pour joindre une image à une conversation.');
       return;
     }
+    _stopVoice();
+    final conversation = _activeConversationId;
+    final userId = widget.supabaseClient?.auth.currentUser?.id;
     setState(() => _isPickingImage = true);
     try {
-      final image = await _imagePicker.pickImage();
+      final image = await _imagePicker.pickImage(source: source);
       if (!mounted || image == null) return;
+      if (_activeConversationId != conversation ||
+          _accessToken?.isNotEmpty != true ||
+          widget.supabaseClient?.auth.currentUser?.id != userId ||
+          (userId == null && _accessToken != token)) {
+        return;
+      }
       setState(() => _selectedImage = image);
     } on FormatException catch (error) {
       if (mounted) _showNotice(error.message);
+    } on PlatformException catch (error) {
+      if (mounted) {
+        _showNotice(
+          error.code.contains('denied') || error.code.contains('restricted')
+              ? 'Accès à la caméra ou aux photos refusé. Vérifiez les autorisations.'
+              : 'Appareil photo ou galerie indisponible. Réessayez.',
+        );
+      }
     } catch (_) {
       if (mounted) _showNotice('Impossible de sélectionner cette image.');
     } finally {
@@ -581,7 +602,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     bool? agentic,
     bool? includeImages,
   }) async {
-    if (_isLoading) return;
+    if (_isLoading || _isPickingImage) return;
     _stopVoice();
     final question = rawQuestion.trim();
     if (question.isEmpty) return;
@@ -1096,7 +1117,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             if (_listening) _stopVoice();
           },
           selectedImage: _selectedImage,
-          onPickImage: _pickImage,
+          onPickImage: () => _pickImage(),
+          showCamera: _repository != null,
+          onCaptureImage: _imagePicker.supportsCamera
+              ? () => _pickImage(source: ChatImageSource.camera)
+              : null,
           onRemoveImage: () => setState(() => _selectedImage = null),
         ),
       ],
