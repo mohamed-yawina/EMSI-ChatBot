@@ -125,6 +125,9 @@ def build_retrieval_query(question: str, history) -> str:
     """Create a standalone Qdrant query; history supplies referents, not appended evidence."""
     question = re.sub(r"\s+", " ", str(question or "")).strip()
     turns = normalize_history(history)
+    from app.rag.program_evidence import program_detail_kind
+    if program_detail_kind(question, turns) and not requested_campus_offerings(question, turns):
+        return f"Liste de toutes les filières proposées par EMSI — {question}"
     if is_campus_enumeration_question(question):
         return (
             "Noms et villes des campus EMSI explicitement mentionnés dans la brochure : "

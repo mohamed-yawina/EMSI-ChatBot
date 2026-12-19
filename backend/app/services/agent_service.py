@@ -32,6 +32,7 @@ from app.services.conversation_store import get_conversation_store
 from app.rag.image_evidence import image_candidate_decision, page_context
 from app.rag.image_intent import image_matches_person_evidence, resolve_image_intent
 from app.rag.ranking_policy import is_exhaustive_program_question, is_program_duration_question
+from app.rag.program_evidence import program_detail_kind, structured_program_detail_answer
 from app.rag.tools import (
     DocumentEvidence, ImageEvidence, QuestionInput, SourceReference, ToolResult, create_rag_tools,
 )
@@ -344,6 +345,16 @@ def _valid_image(image: ImageEvidence, question: str, history=()) -> bool:
     return image_candidate_decision(payload, intent, [])[0]
 
 
+def _program_detail(state, documents):
+    payloads = [doc.model_dump(exclude_none=True) for doc in documents]
+    _, references = groq_service.build_context_with_references(payloads, max_documents=8, max_chars_per_document=1200)
+    answer = structured_program_detail_answer(state["query"], payloads, references, state["history"])
+    if not answer:
+        return None, []
+    answer = groq_service.resolve_answer_references(answer, references)
+    return answer, [SourceReference.model_validate(doc) for doc in groq_service.get_cited_documents(answer, references)]
+
+
 def _validate_evidence(state: AgentState) -> dict:
     errors = list(state["errors"])
     documents = list(state["evidence"])
@@ -404,7 +415,10 @@ def _validate_evidence(state: AgentState) -> dict:
             if state["use_react"] and sufficient:
                 if campus:
                     sufficient = has_campus_offering_evidence([doc.model_dump() for doc in documents], campus)
-                elif is_exhaustive_program_question(state["query"]) or is_program_duration_question(state["query"]):
+                elif program_detail_kind(state["query"], state["history"]):
+                    answer, detail_sources = _program_detail(state, documents)
+                    sufficient = bool(answer and detail_sources)
+                elif is_exhaustive_program_question(state["query"]):
                     sufficient = any(doc.catalog_evidence for doc in documents)
                 elif all(doc.lexical_score is not None for doc in documents):
                     sufficient = any(doc.lexical_score > 0 for doc in documents)
@@ -430,6 +444,11 @@ def _document_response(state: AgentState, errors: list[AgentError]) -> tuple[str
     if requested_campus_offerings(query, state["history"]):
         # Preserve the classical campus-scope guard without regenerating its answer.
         return state["document_message"], sources, 0
+    if program_detail_kind(query, state["history"]):
+        answer, detail_sources = _program_detail(state, state["evidence"])
+        if answer and detail_sources:
+            return answer, detail_sources, 0
+        return unavailable_answer(query), [], 0
     if state["use_react"] and "search_documents" in state["missing"]:
         return unavailable_answer(query), [], 0
     fallback = "Voici les passages retrouvés dans la brochure EMSI :\n\n" + "\n\n".join(

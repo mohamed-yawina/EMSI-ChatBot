@@ -210,11 +210,22 @@ def structured_program_duration_answer(
     if len(matching) != 1:
         return None
 
-    program = matching[0]
+    return _duration_for_program(matching[0], references, cycle_only=_cycle_only(question))
+
+
+def _cycle_only(question: str) -> bool:
+    return bool(re.search(r"\bcycle\s+(?:d['’]\s*)?ingenieur\b", _normalized(question)))
+
+
+def _duration_for_program(program, references, *, cycle_only=False):
     prep_years = program.get("preparatory_years")
     cycle_years = program.get("cycle_years")
     reference_id = _reference_for_program(program, references)
-    if not prep_years or not cycle_years or reference_id is None:
+    if not cycle_years or reference_id is None:
+        return None
+    if cycle_only:
+        return f"Le cycle ingénieur de la filière {program['title']} dure {cycle_years} années. [[REF:{reference_id}]]"
+    if not prep_years:
         return None
     total_years = prep_years + cycle_years
     return (
@@ -222,3 +233,71 @@ def structured_program_duration_answer(
         f"{cycle_years} ann\u00e9es de cycle ing\u00e9nieur pour la fili\u00e8re "
         f"{program['title']} : {total_years} ann\u00e9es au total. [[REF:{reference_id}]]"
     )
+
+
+_ORDINALS = {name: index for index, name in enumerate(
+    ("premiere", "deuxieme", "troisieme", "quatrieme", "cinquieme", "sixieme",
+     "septieme", "huitieme", "neuvieme", "dixieme"), 1)}
+_ORDINALS["premier"] = 1
+
+
+def _ordinal(question):
+    query = _normalized(question)
+    match = re.search(r"\b(" + "|".join(_ORDINALS) + r"|\d+(?:e|eme))\s+(?:filiere|formation|programme)\b", query)
+    if not match:
+        return None
+    value = match.group(1)
+    return _ORDINALS.get(value) or int(re.match(r"\d+", value).group())
+
+
+def program_detail_kind(question, history=()):
+    from app.rag.ranking_policy import is_program_duration_question
+    if _ordinal(question) is not None and not is_program_duration_question(question):
+        return "ordinal"
+    if is_program_duration_question(question) or (_cycle_only(question) and (
+            re.search(r"\b(?:son|sa|ses|ce|cette)\b", _normalized(question)) or
+            re.search(r"\b(?:duree|combien)\b", _normalized(question)))):
+        return "duration"
+    return None
+
+
+def structured_program_detail_answer(question, documents, references, history=()):
+    """History identifies a referent; only the retrieved catalog proves its identity/duration."""
+    from app.rag.ranking_policy import is_exhaustive_program_question
+    kind = program_detail_kind(question, history)
+    if kind == "duration":
+        explicit = structured_program_duration_answer(question, documents, references)
+        if explicit:
+            return explicit
+    if not kind or not history:
+        return None
+    prior_user = next((turn["content"] for turn in reversed(history) if turn["role"] == "user"), "")
+    prior_answer = next((turn["content"] for turn in reversed(history) if turn["role"] == "assistant"), "")
+    programs = extract_structured_programs(documents)
+    answer = _normalized(prior_answer)
+    positions = []
+    for program in programs:
+        title = _normalized(program["title"])
+        prefix = re.split(r"[,;:]", title, maxsplit=1)[0].strip()
+        position = answer.find(title)
+        if position < 0 and len(prefix) >= 8:
+            position = answer.find(prefix)
+        if position >= 0:
+            positions.append((position, program))
+    ordinal = _ordinal(question)
+    if ordinal is not None and is_exhaustive_program_question(prior_user):
+        if (len(positions) != len(programs) or len(positions) < 2
+                or len({position for position, _ in positions}) != len(positions)
+                or not 1 <= ordinal <= len(positions)):
+            return None
+        program = sorted(positions, key=lambda item: item[0])[ordinal - 1][1]
+        if kind == "duration":
+            return _duration_for_program(program, references, cycle_only=_cycle_only(question))
+        reference = _reference_for_program(program, references)
+        return f"La filière demandée est {program['title']}. [[REF:{reference}]]" if reference else None
+    if kind == "duration" and re.search(r"\b(?:son|sa|ses|ce|cette|elle|celui|celle)\b", _normalized(question)):
+        if re.search(r"\b(?:de|du|pour|en)\s+(?:genie|ingenierie|formation|filiere|programme)\b", _normalized(question)):
+            return None
+        if len(positions) == 1 and (_ordinal(prior_user) is not None or program_detail_kind(prior_user) == "duration"):
+            return _duration_for_program(positions[0][1], references, cycle_only=_cycle_only(question))
+    return None

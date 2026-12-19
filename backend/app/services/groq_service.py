@@ -328,14 +328,13 @@ def generate_answer(question: str, documents: list, history=None) -> str:
         return unavailable_answer(question)
     from app.rag.ranking_policy import (
         is_exhaustive_program_question,
-        is_program_duration_question,
     )
     from app.rag.program_evidence import (
-        structured_program_duration_answer,
+        structured_program_detail_answer, program_detail_kind,
         structured_program_list_answer,
     )
     exhaustive_program_list = is_exhaustive_program_question(question)
-    program_duration_query = is_program_duration_question(question)
+    program_duration_query = program_detail_kind(question, history) is not None
     preserve_program_catalog = exhaustive_program_list or program_duration_query
     context, references = build_context_with_references(
         documents,
@@ -443,11 +442,13 @@ def generate_answer(question: str, documents: list, history=None) -> str:
             if structured_list is not None:
                 answer = resolve_answer_references(structured_list, references)
         if program_duration_query:
-            structured_duration = structured_program_duration_answer(
-                question, context_documents, references
+            structured_duration = structured_program_detail_answer(
+                question, context_documents, references, history or ()
             )
             if structured_duration is not None:
                 answer = resolve_answer_references(structured_duration, references)
+            elif history or program_detail_kind(question) == "ordinal":
+                answer = unavailable_answer(question)
         campus_answer = _campus_enumeration_answer(question, context_documents)
         if campus_answer is not None:
             answer = campus_answer

@@ -158,6 +158,32 @@ def test_vision_request_uses_configured_model_and_image_data_uri(monkeypatch):
     assert "Que contient cette image ?" in captured["body"]
 
 
+@pytest.mark.parametrize("question", [
+    "Ce laboratoire avec le logo EMSI appartient-il vraiment à EMSI ?",
+    "Quel système d'exploitation est installé sur ces ordinateurs ?",
+])
+def test_vision_prompt_separates_visible_branding_and_os_from_verified_facts(monkeypatch, question):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_VISION_MODEL", "test-model")
+    captured = {}
+
+    def handler(request):
+        captured.update(json.loads(request.read()))
+        return httpx.Response(200, json={"choices": [{"message": {
+            "content": "Le marquage est visible, mais l'affiliation et le système installé sont indéterminés."
+        }}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        answer = generate_image_answer(question, png_bytes(), "image/png", client=client)
+    prompt = captured["messages"][0]["content"]
+    assert "ne prouve ni l'authenticité" in prompt
+    assert "affiliation réelle ne peut pas être confirmée" in prompt
+    assert "synthétique ou modifiée" in prompt
+    assert "N'identifie pas un système d'exploitation d'après l'apparence" in prompt
+    assert "sans certifier le système installé" in prompt
+    assert "indéterminés" in answer
+
+
 def test_vision_quota_error_is_reported_without_response_body(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "test-secret-never-log")
     monkeypatch.setenv("GROQ_VISION_MODEL", "qwen/qwen3.8-27b")

@@ -176,16 +176,16 @@ def _compute_rag_answer(
 
     from app.rag.ranking_policy import (
         is_exhaustive_program_question,
-        is_program_duration_question,
     )
     from app.rag.conversation import requested_campus_offerings
+    from app.rag.program_evidence import program_detail_kind
     campus_offering_target = requested_campus_offerings(question, history)
     exhaustive_program_list = (
         is_exhaustive_program_question(question)
         and not campus_offering_target
     )
     program_duration_query = (
-        is_program_duration_question(question)
+        program_detail_kind(question, history) is not None
         and not campus_offering_target
     )
     preserve_program_catalog = exhaustive_program_list or program_duration_query
@@ -221,7 +221,7 @@ def _compute_rag_answer(
         limit=selected_limit,
         preserve_catalog_evidence=preserve_program_catalog,
     )
-    if exhaustive_program_list:
+    if preserve_program_catalog:
         selected_documents.sort(
             key=lambda document: not document.get("catalog_evidence", False)
         )
@@ -315,7 +315,9 @@ def _compute_rag_answer(
             selected_documents,
             history=history,
         )
-        _, references = build_context_with_references(selected_documents)
+        _, references = build_context_with_references(
+            selected_documents, max_documents=8 if preserve_program_catalog else 4,
+            max_chars_per_document=1200 if preserve_program_catalog else 700)
         source_documents = get_cited_documents(answer, references)
 
         llm_duration = (
