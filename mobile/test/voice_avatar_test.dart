@@ -57,7 +57,19 @@ void main() {
       voiceSupported: false, onMicrophone: () {}, onStop: () {}, onSend: () {},
       onRead: (_) {}, onClose: () {},
     )));
-    await tester.scrollUntilVisible(find.text('Réponse documentaire'), 150);
+    final avatarList = find.descendant(
+      of: find.byType(VoiceAvatarScreen),
+      matching: find.byType(ListView),
+    );
+    final conversationScroll = find.descendant(
+      of: avatarList,
+      matching: find.byType(Scrollable),
+    ).first;
+    await tester.scrollUntilVisible(
+      find.text('Réponse documentaire'),
+      150,
+      scrollable: conversationScroll,
+    );
     expect(find.text('Réponse documentaire'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
