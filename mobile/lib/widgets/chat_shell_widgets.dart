@@ -26,6 +26,8 @@ class AppSidebar extends StatelessWidget {
     this.onHistory,
     this.onFavorites,
     this.onCampusMap,
+    this.onConnectivity,
+    this.onVoiceAvatar,
     this.onSearchChanged,
     this.onArchivedChanged,
     this.onOpenConversation,
@@ -56,6 +58,8 @@ class AppSidebar extends StatelessWidget {
   final VoidCallback? onHistory;
   final VoidCallback? onFavorites;
   final VoidCallback? onCampusMap;
+  final VoidCallback? onConnectivity;
+  final VoidCallback? onVoiceAvatar;
   final ValueChanged<String>? onSearchChanged;
   final ValueChanged<bool>? onArchivedChanged;
   final ValueChanged<ConversationSummary>? onOpenConversation;
@@ -85,6 +89,16 @@ class AppSidebar extends StatelessWidget {
   void _openCampusMap() {
     _closeIfNeeded();
     onCampusMap?.call();
+  }
+
+  void _openConnectivity() {
+    _closeIfNeeded();
+    onConnectivity?.call();
+  }
+
+  void _openVoiceAvatar() {
+    _closeIfNeeded();
+    onVoiceAvatar?.call();
   }
 
   Widget _buildConversationList() {
@@ -197,6 +211,18 @@ class AppSidebar extends StatelessWidget {
                 tooltip: 'Carte des campus',
                 icon: Icons.map_outlined,
                 onPressed: _openCampusMap,
+              ),
+            if (onConnectivity != null)
+              _CompactNavigationButton(
+                tooltip: 'Connectivité',
+                icon: Icons.bluetooth_searching,
+                onPressed: _openConnectivity,
+              ),
+            if (onVoiceAvatar != null)
+              _CompactNavigationButton(
+                tooltip: 'Assistant vocal',
+                icon: Icons.record_voice_over_outlined,
+                onPressed: _openVoiceAvatar,
               ),
             Tooltip(
               message: isDarkMode ? 'Mode sombre' : 'Mode clair',
@@ -326,6 +352,22 @@ class AppSidebar extends StatelessWidget {
                 selected: false,
                 unavailable: false,
                 onTap: _openCampusMap,
+              ),
+            if (onConnectivity != null)
+              _NavigationEntry(
+                title: 'Connectivité',
+                icon: Icons.bluetooth_searching,
+                selected: false,
+                unavailable: false,
+                onTap: _openConnectivity,
+              ),
+            if (onVoiceAvatar != null)
+              _NavigationEntry(
+                title: 'Assistant vocal',
+                icon: Icons.record_voice_over_outlined,
+                selected: false,
+                unavailable: false,
+                onTap: _openVoiceAvatar,
               ),
             if (onSearchChanged != null) ...[
               const SizedBox(height: 10),

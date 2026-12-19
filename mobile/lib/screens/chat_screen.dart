@@ -17,6 +17,8 @@ import '../widgets/approval_dialog.dart';
 import '../widgets/chat_shell_widgets.dart';
 import '../widgets/personal_dashboard.dart';
 import 'campus_map_screen.dart';
+import 'connectivity_screen.dart';
+import 'voice_avatar_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -98,6 +100,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   ChatMessage? _speaking;
   int _voiceEpoch = 0;
   Future<void>? _voiceCleanup;
+  bool _avatarVisible = false;
+  String? _avatarError;
 
   static const String _screenKey = 'chat-workspace';
 
@@ -421,6 +425,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _showNotice(String text) {
+    if (_avatarVisible && mounted) setState(() => _avatarError = text);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(text)));
@@ -467,6 +472,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final epoch = ++_voiceEpoch;
     final draft = _controller.text.trimRight();
     setState(() {
+      _avatarError = null;
       _listening = true;
       _speaking = null;
     });
@@ -511,6 +517,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (!_voice.supported || message.isUser || message.isError) return;
     final epoch = ++_voiceEpoch;
     setState(() {
+      _avatarError = null;
       _listening = false;
       _speaking = message;
     });
@@ -613,6 +620,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
     _controller.clear();
     setState(() {
+      _avatarError = null;
       if (_repository != null && _activeConversationId == null) {
         _dashboardVisible = false;
         _transientChatVisible = true;
@@ -879,6 +887,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ));
         },
         onSearchChanged: _repository == null ? null : _onSearchChanged,
+        onConnectivity: () {
+          _stopVoice();
+          Navigator.of(context).push<void>(MaterialPageRoute(
+            builder: (_) => const ConnectivityScreen(),
+          ));
+        },
+        onVoiceAvatar: _repository == null ? null : _openVoiceAvatar,
         onArchivedChanged: _repository == null ? null : _setArchivedFilter,
         onOpenConversation: _repository == null ? null : _openConversation,
         onRenameConversation: _repository == null ? null : _renameConversation,
@@ -888,8 +903,57 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         onLoadMore: _loadMoreConversations,
       );
 
+  void _openVoiceAvatar() {
+    if (_repository == null || _accessToken?.isNotEmpty != true) {
+      _showNotice('Connectez-vous pour utiliser l’assistant vocal.');
+      return;
+    }
+    if (_isLoading || _isLoadingMessages || _isCreatingConversation || _isPickingImage) return;
+    if (_selectedImage != null) {
+      _showNotice('Envoyez ou retirez la pièce jointe avant de continuer avec la voix.');
+      return;
+    }
+    _stopVoice();
+    setState(() {
+      _avatarVisible = true;
+      _avatarError = null;
+    });
+  }
+
+  void _closeVoiceAvatar() {
+    _stopVoice();
+    setState(() => _avatarVisible = false);
+  }
+
+  void _sendAvatarQuestion() {
+    if (_accessToken?.isNotEmpty != true || _repository == null) {
+      _showNotice('Votre session a expiré.');
+      return;
+    }
+    unawaited(_submitQuestion(_controller.text, agentic: true));
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_avatarVisible) {
+      final authenticated = _repository != null && _accessToken?.isNotEmpty == true;
+      final latestError = _messages.isNotEmpty && _messages.last.isError ? _messages.last.text : null;
+      final error = authenticated ? _avatarError ?? latestError : 'Votre session a expiré.';
+      final phase = _isLoading ? VoiceAvatarPhase.thinking : _listening ? VoiceAvatarPhase.listening : _speaking != null ? VoiceAvatarPhase.speaking : error != null ? VoiceAvatarPhase.error : VoiceAvatarPhase.idle;
+      return VoiceAvatarScreen(
+        phase: phase,
+        controller: _controller,
+        messages: authenticated ? _messages : const [],
+        voiceSupported: authenticated && _voice.supported,
+        error: error,
+        speaking: _speaking,
+        onMicrophone: _toggleMicrophone,
+        onStop: _stopVoice,
+        onSend: _sendAvatarQuestion,
+        onRead: _readMessage,
+        onClose: _closeVoiceAvatar,
+      );
+    }
     final width = MediaQuery.sizeOf(context).width;
     final desktop = width >= 1080;
     final tablet = width >= 720 && !desktop;
