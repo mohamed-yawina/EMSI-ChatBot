@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../models/conversation_models.dart';
+import '../theme/app_theme.dart';
+import 'emsi_brand.dart';
 
 class PersonalDashboard extends StatelessWidget {
   const PersonalDashboard({
@@ -14,6 +16,9 @@ class PersonalDashboard extends StatelessWidget {
     required this.onOpenConversation,
     required this.onHistory,
     required this.onRetry,
+    this.onVoiceAvatar,
+    this.onCampusMap,
+    this.onConnectivity,
   });
 
   final String? email;
@@ -25,6 +30,9 @@ class PersonalDashboard extends StatelessWidget {
   final ValueChanged<ConversationSummary> onOpenConversation;
   final VoidCallback onHistory;
   final VoidCallback onRetry;
+  final VoidCallback? onVoiceAvatar;
+  final VoidCallback? onCampusMap;
+  final VoidCallback? onConnectivity;
 
   @override
   Widget build(BuildContext context) {
@@ -32,11 +40,17 @@ class PersonalDashboard extends StatelessWidget {
     final colors = theme.colorScheme;
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 960),
+        constraints: const BoxConstraints(maxWidth: AppTheme.contentWidth),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(24, 30, 24, 36),
           children: [
-            Text('Bonjour,', style: theme.textTheme.titleMedium),
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(gradient: AppTheme.brandGradient, borderRadius: BorderRadius.circular(24)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [const EmsiBrandMark(size: 42), const SizedBox(width: 12), Expanded(child: Text('Votre espace EMSI', style: theme.textTheme.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)))]),
+            const SizedBox(height: 16),
+            Text('Bonjour,', style: theme.textTheme.titleMedium?.copyWith(color: Colors.white)),
             const SizedBox(height: 3),
             Text(
               key: const ValueKey('dashboard-user-email'),
@@ -44,7 +58,7 @@ class PersonalDashboard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.headlineSmall?.copyWith(
-                color: colors.primary,
+                color: Colors.white,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -52,7 +66,7 @@ class PersonalDashboard extends StatelessWidget {
             Text(
               'Reprenez une conversation ou interrogez la brochure EMSI.',
               style: theme.textTheme.bodyLarge?.copyWith(
-                color: colors.onSurfaceVariant,
+                color: Colors.white,
               ),
             ),
             const SizedBox(height: 22),
@@ -61,9 +75,12 @@ class PersonalDashboard extends StatelessWidget {
               child: FilledButton.icon(
                 key: const ValueKey('dashboard-new-conversation'),
                 onPressed: isLoading ? null : onNewConversation,
+                style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: AppTheme.greenDark),
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('Nouvelle conversation'),
               ),
+            ),
+              ]),
             ),
             const SizedBox(height: 26),
             if (isLoading && stats == null)
@@ -214,6 +231,28 @@ class PersonalDashboard extends StatelessWidget {
                     onTap: () => onOpenConversation(conversation),
                   ),
                 ),
+            if (onVoiceAvatar != null || onCampusMap != null || onConnectivity != null) ...[
+              const SizedBox(height: 28),
+              Text('Accès rapide', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+              LayoutBuilder(builder: (context, constraints) {
+                final columns = constraints.maxWidth >= 720 ? 3 : constraints.maxWidth >= 440 ? 2 : 1;
+                final width = (constraints.maxWidth - 12 * (columns - 1)) / columns;
+                return Wrap(spacing: 12, runSpacing: 12, children: [
+                  for (final item in [
+                    ('Assistant vocal', 'Dicter une question', Icons.record_voice_over_outlined, onVoiceAvatar),
+                    ('Carte des campus', 'Localisation et itinéraires', Icons.map_outlined, onCampusMap),
+                    ('Connectivité', 'Bluetooth et NFC', Icons.bluetooth_searching, onConnectivity),
+                  ])
+                    if (item.$4 != null)
+                      SizedBox(width: width, child: Card(child: ListTile(
+                        leading: Icon(item.$3, color: colors.primary),
+                        title: Text(item.$1), subtitle: Text(item.$2),
+                        trailing: const Icon(Icons.arrow_forward_rounded), onTap: item.$4,
+                      ))),
+                ]);
+              }),
+            ],
           ],
         ),
       ),

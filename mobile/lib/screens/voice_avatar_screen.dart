@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../widgets/chat_message_bubble.dart';
+import '../theme/app_theme.dart';
 
 enum VoiceAvatarPhase { idle, listening, thinking, speaking, error }
 
@@ -55,7 +56,7 @@ class VoiceAvatarScreen extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 760),
               child: ListView(padding: const EdgeInsets.all(20), children: [
                 const Text('Mode agentique', textAlign: TextAlign.center),
-                VoiceAvatarOrb(phase: phase),
+                Card(child: Padding(padding: const EdgeInsets.symmetric(vertical: AppTheme.space), child: VoiceAvatarOrb(phase: phase))),
                 Text(switch (phase) {
                   VoiceAvatarPhase.idle => 'Prêt à vous écouter',
                   VoiceAvatarPhase.listening => 'Écoute en cours',

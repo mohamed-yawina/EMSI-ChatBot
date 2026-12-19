@@ -61,6 +61,8 @@ void main() {
     expect(dark.brightness, Brightness.dark);
     expect(dark.colorScheme.primary, isNot(light.colorScheme.primary));
     expect(dark.colorScheme.onSurface, isNot(light.colorScheme.onSurface));
+    expect(dark.scaffoldBackgroundColor, AppTheme.darkBackground);
+    expect(light.filledButtonTheme.style?.minimumSize?.resolve({}), const Size(AppTheme.controlSize, AppTheme.controlSize));
   });
 
   testWidgets('shows the welcome screen and sends a real suggestion request', (
@@ -700,6 +702,7 @@ void main() {
     expect(find.byKey(const ValueKey('sidebar-profile-email')), findsOneWidget);
     expect(find.text('demo@example.test'), findsNWidgets(2));
     expect(find.text('Conversations'), findsWidgets);
+    expect(find.text('Votre espace EMSI'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('dashboard-conversation-conversation-a')),
       findsOneWidget,

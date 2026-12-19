@@ -7,6 +7,7 @@ import 'package:nfc_manager/nfc_manager.dart';
 import 'package:nfc_manager/nfc_manager_android.dart';
 
 import '../services/ndef_preview.dart';
+import '../widgets/emsi_brand.dart';
 
 class ConnectivityScreen extends StatefulWidget {
   const ConnectivityScreen({super.key});
@@ -222,13 +223,11 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
             const Text(
               'Recherche BLE et NFC indisponibles sur cette plateforme. Utilisez un appareil Android compatible.',
             ),
-          Text(
-            'Bluetooth Low Energy',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
+          EmsiSectionCard(title: 'Bluetooth Low Energy', icon: Icons.bluetooth_searching, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(_supported ? _bleStatus : 'Non pris en charge'),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               FilledButton(
                 onPressed: _supported && !_bleBusy ? _startBle : null,
@@ -254,11 +253,13 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
               ),
               subtitle: Text('RSSI : ${result.rssi} dBm'),
             ),
-          const Divider(),
-          Text('NFC / NDEF', style: Theme.of(context).textTheme.titleLarge),
+          ])),
+          const SizedBox(height: 16),
+          EmsiSectionCard(title: 'NFC / NDEF', icon: Icons.nfc, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(_supported ? _nfcStatus : 'Non pris en charge'),
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               OutlinedButton(
                 onPressed: _supported && !_nfcBusy
@@ -282,6 +283,7 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
             'Lecture seule. Les contenus des tags sont affichés comme texte non vérifié.',
           ),
           for (final record in _records) SelectableText(record),
+          ])),
         ],
       ),
     );

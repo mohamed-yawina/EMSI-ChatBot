@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/chat_models.dart';
 import 'markdown_content.dart';
+import 'emsi_brand.dart';
 
 class ChatMessageBubble extends StatelessWidget {
   const ChatMessageBubble({
@@ -27,7 +28,7 @@ class ChatMessageBubble extends StatelessWidget {
     final background = isUser
         ? colors.primaryContainer
         : (isError ? colors.errorContainer : colors.surface);
-    final foreground = isError ? colors.onErrorContainer : colors.onSurface;
+    final foreground = isError ? colors.onErrorContainer : isUser ? colors.onPrimaryContainer : colors.onSurface;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -38,7 +39,7 @@ class ChatMessageBubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!isUser) ...[
-            CircleAvatar(
+            if (!isError) const EmsiBrandMark(size: 34) else CircleAvatar(
               radius: 17,
               backgroundColor: isError ? colors.error : colors.primary,
               child: Icon(

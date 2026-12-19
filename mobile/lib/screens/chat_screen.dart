@@ -19,6 +19,8 @@ import '../widgets/personal_dashboard.dart';
 import 'campus_map_screen.dart';
 import 'connectivity_screen.dart';
 import 'voice_avatar_screen.dart';
+import '../theme/app_theme.dart';
+import '../widgets/emsi_brand.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -880,19 +882,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         onDashboard: _repository == null ? null : _showDashboard,
         onHistory: _repository == null ? null : _showHistory,
         onFavorites: _repository == null ? null : _showFavorites,
-        onCampusMap: () {
-          _stopVoice();
-          Navigator.of(context).push<void>(MaterialPageRoute(
-            builder: (_) => const CampusMapScreen(),
-          ));
-        },
+        onCampusMap: _openCampusMap,
         onSearchChanged: _repository == null ? null : _onSearchChanged,
-        onConnectivity: () {
-          _stopVoice();
-          Navigator.of(context).push<void>(MaterialPageRoute(
-            builder: (_) => const ConnectivityScreen(),
-          ));
-        },
+        onConnectivity: _openConnectivity,
         onVoiceAvatar: _repository == null ? null : _openVoiceAvatar,
         onArchivedChanged: _repository == null ? null : _setArchivedFilter,
         onOpenConversation: _repository == null ? null : _openConversation,
@@ -902,6 +894,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         onFavoriteConversation: _repository == null ? null : _toggleFavorite,
         onLoadMore: _loadMoreConversations,
       );
+
+  void _openCampusMap() {
+    _stopVoice();
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const CampusMapScreen()));
+  }
+
+  void _openConnectivity() {
+    _stopVoice();
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const ConnectivityScreen()));
+  }
 
   void _openVoiceAvatar() {
     if (_repository == null || _accessToken?.isNotEmpty != true) {
@@ -971,10 +973,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         title: Row(
           children: [
             if (desktop) ...[
-              Icon(
-                Icons.auto_awesome_rounded,
-                color: theme.colorScheme.secondary,
-              ),
+              const EmsiBrandMark(size: 36),
               const SizedBox(width: 10),
             ],
             Flexible(
@@ -1075,6 +1074,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           onOpenConversation: _openConversation,
           onHistory: _showHistory,
           onRetry: () => _loadConversations(),
+          onVoiceAvatar: _openVoiceAvatar,
+          onCampusMap: _openCampusMap,
+          onConnectivity: _openConnectivity,
         );
       }
       if (!_transientChatVisible) return _buildHistoryWorkspace();
@@ -1207,7 +1209,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         : 'Historique des conversations';
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 900),
+        constraints: const BoxConstraints(maxWidth: AppTheme.contentWidth),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

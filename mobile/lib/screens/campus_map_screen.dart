@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/campus_location.dart';
+import '../theme/app_theme.dart';
 
 class CampusMapScreen extends StatefulWidget {
   const CampusMapScreen({super.key});
@@ -129,7 +130,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             const SizedBox(height: 12),
-            SizedBox(
+            ClipRRect(borderRadius: BorderRadius.circular(AppTheme.radius), child: SizedBox(
               height: 320,
               child: Stack(
                 children: [
@@ -190,7 +191,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                   ),
                 ],
               ),
-            ),
+            )),
             const SizedBox(height: 12),
             if (nearest != null)
               Text('Campus vérifié le plus proche : ${nearest.name}'),
@@ -200,7 +201,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
               ),
             const Text('Adresses documentées — Brochure EMSI, p. 39'),
             for (final campus in emsiCampuses)
-              ListTile(
+              Padding(padding: const EdgeInsets.only(top: 8), child: Card(child: ListTile(
                 title: Text(campus.name),
                 subtitle: Text(
                   '${campus.address}\n${campus.verifiedPosition == null
@@ -216,7 +217,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                   icon: const Icon(Icons.directions),
                   onPressed: () => _open(campus.directions),
                 ),
-              ),
+              ))),
           ],
         ),
       ),

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models/conversation_models.dart';
 import '../services/image_selection_service.dart';
+import '../theme/app_theme.dart';
+import 'emsi_brand.dart';
 
 class AppSidebar extends StatelessWidget {
   const AppSidebar({
@@ -179,7 +181,7 @@ class AppSidebar extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _BrandMark(size: 42),
+            const EmsiBrandMark(size: 42),
             const SizedBox(height: 20),
             Tooltip(
               message: 'Nouvelle conversation',
@@ -261,7 +263,7 @@ class AppSidebar extends StatelessWidget {
           children: [
             Row(
               children: [
-                const _BrandMark(size: 42),
+                const EmsiBrandMark(size: 42),
                 const SizedBox(width: 11),
                 Expanded(
                   child: Column(
@@ -617,37 +619,6 @@ class _ConversationEntry extends StatelessWidget {
   }
 }
 
-class _BrandMark extends StatelessWidget {
-  const _BrandMark({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: colors.primary,
-        borderRadius: BorderRadius.circular(size * 0.34),
-        boxShadow: [
-          BoxShadow(
-            color: colors.primary.withValues(alpha: 0.18),
-            blurRadius: 12,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Icon(
-        Icons.school_rounded,
-        color: colors.onPrimary,
-        size: size * 0.52,
-      ),
-    );
-  }
-}
-
 class _CompactNavigationButton extends StatelessWidget {
   const _CompactNavigationButton({
     required this.tooltip,
@@ -678,7 +649,7 @@ class _CompactNavigationButton extends StatelessWidget {
             disabledForegroundColor: colors.onSurfaceVariant.withValues(
               alpha: 0.45,
             ),
-            fixedSize: const Size(44, 44),
+            fixedSize: const Size(AppTheme.controlSize, AppTheme.controlSize),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
             ),
@@ -712,7 +683,7 @@ class _NavigationEntry extends StatelessWidget {
       message: unavailable ? '$title — indisponible actuellement' : title,
       child: ListTile(
         key: ValueKey('navigation-${title.toLowerCase()}'),
-        dense: true,
+        minTileHeight: AppTheme.controlSize,
         selected: selected,
         enabled: !unavailable,
         selectedTileColor: colors.primaryContainer,
@@ -1163,7 +1134,7 @@ class ChatComposer extends StatelessWidget {
                                   width: 54,
                                   height: 54,
                                   child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
+                                    borderRadius: BorderRadius.circular(AppTheme.radius / 2),
                                     child: Image.memory(
                                       selectedImage!.bytes,
                                       fit: BoxFit.cover,

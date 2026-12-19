@@ -1,11 +1,23 @@
 import 'package:flutter/material.dart';
 
 class AppTheme {
-  static const Color green = Color(0xFF087F46);
-  static const Color greenDark = Color(0xFF075B37);
-  static const Color lightBackground = Color(0xFFF7FAF8);
-  static const Color lightGreen = Color(0xFFE8F5EC);
-  static const Color text = Color(0xFF172B22);
+  static const Color green = Color(0xFF087344);
+  static const Color greenDark = Color(0xFF06462E);
+  static const Color lightBackground = Color(0xFFF3F6F4);
+  static const Color lightGreen = Color(0xFFE1F3E9);
+  static const Color text = Color(0xFF10271E);
+  static const Color emerald = Color(0xFF13986A);
+  static const Color darkBackground = Color(0xFF0C1712);
+  static const double space = 16;
+  static const double radius = 20;
+  static const double controlSize = 48;
+  static const double contentWidth = 1120;
+
+  static const brandGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [greenDark, green, emerald],
+  );
 
   static ThemeData light() {
     final scheme =
@@ -54,7 +66,7 @@ class AppTheme {
           outline: const Color(0xFF718477),
           outlineVariant: const Color(0xFF3C5143),
         );
-    return _base(scheme, const Color(0xFF101813));
+    return _base(scheme, darkBackground);
   }
 
   static ThemeData _base(ColorScheme scheme, Color background) => ThemeData(
@@ -80,16 +92,31 @@ class AppTheme {
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(radius),
         side: BorderSide(color: scheme.outlineVariant),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size(48, 48),
+        minimumSize: const Size(controlSize, controlSize),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
         textStyle: const TextStyle(fontWeight: FontWeight.w700),
       ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(controlSize, controlSize),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+        side: BorderSide(color: scheme.outline),
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(minimumSize: const Size(controlSize, controlSize)),
+    ),
+    dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 24),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: scheme.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
