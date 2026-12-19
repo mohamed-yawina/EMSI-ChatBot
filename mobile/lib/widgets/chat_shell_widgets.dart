@@ -25,6 +25,7 @@ class AppSidebar extends StatelessWidget {
     this.onDashboard,
     this.onHistory,
     this.onFavorites,
+    this.onCampusMap,
     this.onSearchChanged,
     this.onArchivedChanged,
     this.onOpenConversation,
@@ -54,6 +55,7 @@ class AppSidebar extends StatelessWidget {
   final VoidCallback? onDashboard;
   final VoidCallback? onHistory;
   final VoidCallback? onFavorites;
+  final VoidCallback? onCampusMap;
   final ValueChanged<String>? onSearchChanged;
   final ValueChanged<bool>? onArchivedChanged;
   final ValueChanged<ConversationSummary>? onOpenConversation;
@@ -78,6 +80,11 @@ class AppSidebar extends StatelessWidget {
   void _closeAndFavorites() {
     onFavorites?.call();
     _closeIfNeeded();
+  }
+
+  void _openCampusMap() {
+    _closeIfNeeded();
+    onCampusMap?.call();
   }
 
   Widget _buildConversationList() {
@@ -185,6 +192,12 @@ class AppSidebar extends StatelessWidget {
               onPressed: onHistory == null ? null : _closeAndHistory,
             ),
             const SizedBox(height: 12),
+            if (onCampusMap != null)
+              _CompactNavigationButton(
+                tooltip: 'Carte des campus',
+                icon: Icons.map_outlined,
+                onPressed: _openCampusMap,
+              ),
             Tooltip(
               message: isDarkMode ? 'Mode sombre' : 'Mode clair',
               child: IconButton(
@@ -306,6 +319,14 @@ class AppSidebar extends StatelessWidget {
               unavailable: onFavorites == null,
               onTap: _closeAndFavorites,
             ),
+            if (onCampusMap != null)
+              _NavigationEntry(
+                title: 'Carte des campus',
+                icon: Icons.map_outlined,
+                selected: false,
+                unavailable: false,
+                onTap: _openCampusMap,
+              ),
             if (onSearchChanged != null) ...[
               const SizedBox(height: 10),
               TextField(

@@ -16,6 +16,7 @@ import '../widgets/chat_message_bubble.dart';
 import '../widgets/approval_dialog.dart';
 import '../widgets/chat_shell_widgets.dart';
 import '../widgets/personal_dashboard.dart';
+import 'campus_map_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -871,6 +872,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         onDashboard: _repository == null ? null : _showDashboard,
         onHistory: _repository == null ? null : _showHistory,
         onFavorites: _repository == null ? null : _showFavorites,
+        onCampusMap: () {
+          _stopVoice();
+          Navigator.of(context).push<void>(MaterialPageRoute(
+            builder: (_) => const CampusMapScreen(),
+          ));
+        },
         onSearchChanged: _repository == null ? null : _onSearchChanged,
         onArchivedChanged: _repository == null ? null : _setArchivedFilter,
         onOpenConversation: _repository == null ? null : _openConversation,
