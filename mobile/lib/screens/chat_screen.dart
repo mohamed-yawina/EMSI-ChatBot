@@ -10,6 +10,7 @@ import '../models/conversation_models.dart';
 import '../services/chat_api_service.dart';
 import '../services/conversation_repository.dart';
 import '../services/image_selection_service.dart';
+import '../services/voice_service.dart';
 import '../widgets/chat_message_bubble.dart';
 import '../widgets/approval_dialog.dart';
 import '../widgets/chat_shell_widgets.dart';
@@ -26,6 +27,7 @@ class ChatScreen extends StatefulWidget {
     this.conversationRepository,
     this.accessTokenProvider,
     this.imagePicker,
+    this.voiceService,
     this.themeMode = ThemeMode.light,
     this.onThemeModeChanged,
   });
@@ -38,6 +40,7 @@ class ChatScreen extends StatefulWidget {
   final ConversationRepository? conversationRepository;
   final String? Function()? accessTokenProvider;
   final ChatImagePicker? imagePicker;
+  final ChatVoiceService? voiceService;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
 
@@ -45,7 +48,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final TextEditingController _controller = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
@@ -87,6 +90,12 @@ class _ChatScreenState extends State<ChatScreen> {
   late final ChatImagePicker _imagePicker =
       widget.imagePicker ?? PlatformChatImagePicker();
   SelectedChatImage? _selectedImage;
+  late final ChatVoiceService _voice =
+      widget.voiceService ?? PlatformChatVoiceService();
+  bool _listening = false;
+  ChatMessage? _speaking;
+  int _voiceEpoch = 0;
+  Future<void>? _voiceCleanup;
 
   static const String _screenKey = 'chat-workspace';
 
@@ -95,11 +104,15 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_repository != null) _loadConversations();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _voiceEpoch++;
+    if (_listening || _speaking != null) unawaited(_cancelVoicePlatform());
     _api.dispose();
     _searchDebounce?.cancel();
     _controller.dispose();
@@ -110,6 +123,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _resetConversation() {
     if (_isLoading) return;
+    _stopVoice();
     if (_repository != null) {
       _createConversation();
       return;
@@ -128,6 +142,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _isPickingImage) {
       return;
     }
+    _stopVoice();
     setState(() {
       _isCreatingConversation = true;
       _conversationsError = null;
@@ -223,6 +238,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showDashboard() {
     if (_isLoading || _isPickingImage) return;
+    _stopVoice();
     setState(() {
       _activeConversationId = null;
       _selectedImage = null;
@@ -238,6 +254,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showHistory() {
     if (_isLoading || _isPickingImage) return;
+    _stopVoice();
     setState(() {
       _activeConversationId = null;
       _selectedImage = null;
@@ -253,6 +270,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showFavorites() {
     if (_isLoading || _isPickingImage) return;
+    _stopVoice();
     setState(() {
       _activeConversationId = null;
       _selectedImage = null;
@@ -268,6 +286,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _setArchivedFilter(bool value) {
     if (_isLoading || _isPickingImage) return;
+    _stopVoice();
     setState(() {
       _activeConversationId = null;
       _selectedImage = null;
@@ -284,6 +303,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _openConversation(ConversationSummary conversation) async {
     final repository = _repository;
     if (repository == null || _isLoading || _isPickingImage) return;
+    _stopVoice();
     setState(() {
       _isLoadingMessages = true;
       _conversationsError = null;
@@ -404,6 +424,109 @@ class _ChatScreenState extends State<ChatScreen> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Future<void> _cancelVoicePlatform() async {
+    try {
+      await _voice.cancel();
+    } catch (_) {
+      /* Permission may have been revoked. */
+    }
+    try {
+      await _voice.stopSpeaking();
+    } catch (_) {
+      /* Platform may be unavailable. */
+    }
+  }
+
+  void _stopVoice() {
+    if (!_listening && _speaking == null) return;
+    _voiceEpoch++;
+    setState(() {
+      _listening = false;
+      _speaking = null;
+    });
+    _voiceCleanup = _cancelVoicePlatform();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      _stopVoice();
+    }
+  }
+
+  Future<void> _toggleMicrophone() async {
+    if (_listening) {
+      _stopVoice();
+      return;
+    }
+    if (_isLoading || !_voice.supported) return;
+    final epoch = ++_voiceEpoch;
+    final draft = _controller.text.trimRight();
+    setState(() {
+      _listening = true;
+      _speaking = null;
+    });
+    try {
+      await _voiceCleanup;
+      await _voice.stopSpeaking();
+      if (!mounted || epoch != _voiceEpoch) return;
+      await _voice.listen(
+        onText: (text) {
+          if (!mounted || epoch != _voiceEpoch || !_listening) return;
+          final value = draft.isEmpty ? text : '$draft $text';
+          _controller.value = TextEditingValue(
+            text: value,
+            selection: TextSelection.collapsed(offset: value.length),
+          );
+        },
+        onDone: () {
+          if (mounted && epoch == _voiceEpoch) {
+            setState(() => _listening = false);
+          }
+        },
+        onError: (message) {
+          if (!mounted || epoch != _voiceEpoch) return;
+          _stopVoice();
+          _showNotice(message);
+        },
+      );
+    } catch (_) {
+      if (!mounted || epoch != _voiceEpoch) return;
+      _stopVoice();
+      _showNotice(
+        'Microphone refusé, ou reconnaissance française indisponible.',
+      );
+    }
+  }
+
+  Future<void> _readMessage(ChatMessage message) async {
+    if (_speaking == message) {
+      _stopVoice();
+      return;
+    }
+    if (!_voice.supported || message.isUser || message.isError) return;
+    final epoch = ++_voiceEpoch;
+    setState(() {
+      _listening = false;
+      _speaking = message;
+    });
+    try {
+      await _voiceCleanup;
+      await _voice.cancel();
+      await _voice.stopSpeaking();
+      if (!mounted || epoch != _voiceEpoch) return;
+      await _voice.speak(message.text);
+    } catch (_) {
+      if (mounted && epoch == _voiceEpoch) {
+        _showNotice('Lecture française indisponible.');
+      }
+    } finally {
+      if (mounted && epoch == _voiceEpoch) setState(() => _speaking = null);
+    }
+  }
+
   Future<void> _sendMessage([String? suggestedQuestion]) async {
     await _submitQuestion(
       suggestedQuestion ?? _controller.text,
@@ -459,6 +582,7 @@ class _ChatScreenState extends State<ChatScreen> {
     bool? includeImages,
   }) async {
     if (_isLoading) return;
+    _stopVoice();
     final question = rawQuestion.trim();
     if (question.isEmpty) return;
     final requestId = retryRequestId ?? _newRequestId();
@@ -925,6 +1049,14 @@ class _ChatScreenState extends State<ChatScreen> {
                         constraints: const BoxConstraints(maxWidth: 900),
                         child: ChatMessageBubble(
                           message: message,
+                          speaking: _speaking == message,
+                          onRead:
+                              _repository != null &&
+                                  _voice.supported &&
+                                  !message.isUser &&
+                                  !message.isError
+                              ? () => _readMessage(message)
+                              : null,
                           onRetry: message.retryQuestion == null
                               ? null
                               : () => _retryQuestion(
@@ -957,6 +1089,12 @@ class _ChatScreenState extends State<ChatScreen> {
           onIncludeImagesChanged: (value) =>
               setState(() => _includeImages = value),
           onSend: _sendMessage,
+          showVoice: _repository != null,
+          listening: _listening,
+          onMicrophone: _voice.supported ? _toggleMicrophone : null,
+          onManualEdit: (_) {
+            if (_listening) _stopVoice();
+          },
           selectedImage: _selectedImage,
           onPickImage: _pickImage,
           onRemoveImage: () => setState(() => _selectedImage = null),

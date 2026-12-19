@@ -986,6 +986,10 @@ class ChatComposer extends StatelessWidget {
     required this.onRemoveImage,
     required this.selectedImage,
     this.agentic = false,
+    this.showVoice = false,
+    this.listening = false,
+    this.onMicrophone,
+    this.onManualEdit,
   });
 
   final TextEditingController controller;
@@ -998,6 +1002,10 @@ class ChatComposer extends StatelessWidget {
   final VoidCallback onRemoveImage;
   final SelectedChatImage? selectedImage;
   final bool agentic;
+  final bool showVoice;
+  final bool listening;
+  final VoidCallback? onMicrophone;
+  final ValueChanged<String>? onManualEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -1018,6 +1026,25 @@ class ChatComposer extends StatelessWidget {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final compact = constraints.maxWidth < 400;
+                  final micButton = IconButton.filledTonal(
+                    key: const ValueKey('voice-microphone'),
+                    tooltip: onMicrophone == null
+                        ? 'Microphone indisponible sur cette plateforme'
+                        : listening
+                        ? 'Arrêter la dictée'
+                        : 'Dicter en français',
+                    onPressed: isLoading ? null : onMicrophone,
+                    icon: listening
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              semanticsLabel: 'Écoute en cours',
+                            ),
+                          )
+                        : const Icon(Icons.mic_none_rounded),
+                  );
                   final imageButton = Tooltip(
                     message: 'Joindre une image JPEG, PNG ou WebP (5 Mo max.)',
                     child: IconButton.filledTonal(
@@ -1085,6 +1112,7 @@ class ChatComposer extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           if (!compact) imageButton,
+                          if (!compact && showVoice) micButton,
                           if (!compact) const SizedBox(width: 7),
                           Expanded(
                             child: TextField(
@@ -1095,6 +1123,7 @@ class ChatComposer extends StatelessWidget {
                               textCapitalization: TextCapitalization.sentences,
                               textInputAction: TextInputAction.send,
                               onSubmitted: (_) => onSend(),
+                              onChanged: onManualEdit,
                               decoration: const InputDecoration(
                                 hintText: "Posez votre question sur l'EMSI...",
                                 prefixIcon: Icon(
@@ -1134,7 +1163,10 @@ class ChatComposer extends StatelessWidget {
                       if (compact)
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: imageButton,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [imageButton, if (showVoice) micButton],
+                          ),
                         ),
                       const SizedBox(height: 8),
                       Wrap(
@@ -1143,6 +1175,7 @@ class ChatComposer extends StatelessWidget {
                         spacing: 7,
                         runSpacing: 2,
                         children: [
+                          if (listening) const Text('Écoute en français…'),
                           _ModeChip(
                             label: 'Réponse IA activée',
                             icon: Icons.auto_awesome_rounded,

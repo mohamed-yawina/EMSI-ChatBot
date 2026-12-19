@@ -5,10 +5,18 @@ import '../models/chat_models.dart';
 import 'markdown_content.dart';
 
 class ChatMessageBubble extends StatelessWidget {
-  const ChatMessageBubble({super.key, required this.message, this.onRetry});
+  const ChatMessageBubble({
+    super.key,
+    required this.message,
+    this.onRetry,
+    this.onRead,
+    this.speaking = false,
+  });
 
   final ChatMessage message;
   final VoidCallback? onRetry;
+  final VoidCallback? onRead;
+  final bool speaking;
 
   @override
   Widget build(BuildContext context) {
@@ -144,6 +152,18 @@ class ChatMessageBubble extends StatelessWidget {
                                 size: 16,
                               ),
                             ),
+                            if (onRead != null)
+                              IconButton(
+                                tooltip: speaking
+                                    ? 'Arrêter la lecture'
+                                    : 'Lire la réponse',
+                                onPressed: onRead,
+                                icon: Icon(
+                                  speaking
+                                      ? Icons.stop_circle_outlined
+                                      : Icons.volume_up_outlined,
+                                ),
+                              ),
                             if (isError && onRetry != null) ...[
                               TextButton.icon(
                                 onPressed: onRetry,
