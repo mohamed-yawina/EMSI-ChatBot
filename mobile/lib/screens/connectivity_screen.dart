@@ -8,9 +8,11 @@ import 'package:nfc_manager/nfc_manager_android.dart';
 
 import '../services/ndef_preview.dart';
 import '../widgets/emsi_brand.dart';
+import '../theme/app_theme.dart';
 
 class ConnectivityScreen extends StatefulWidget {
-  const ConnectivityScreen({super.key});
+  const ConnectivityScreen({super.key, this.nfcFirst = false});
+  final bool nfcFirst;
 
   @override
   State<ConnectivityScreen> createState() => _ConnectivityScreenState();
@@ -214,16 +216,7 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
   Widget build(BuildContext context) {
     final devices = _devices.values.toList()
       ..sort((a, b) => b.rssi.compareTo(a.rssi));
-    return Scaffold(
-      appBar: AppBar(title: const Text('Connectivité')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (!_supported)
-            const Text(
-              'Recherche BLE et NFC indisponibles sur cette plateforme. Utilisez un appareil Android compatible.',
-            ),
-          EmsiSectionCard(title: 'Bluetooth Low Energy', icon: Icons.bluetooth_searching, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    final blePanel = EmsiSectionCard(title: 'Bluetooth Low Energy', icon: Icons.bluetooth, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(_supported ? _bleStatus : 'Non pris en charge'),
           Wrap(
             spacing: 8,
@@ -253,9 +246,8 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
               ),
               subtitle: Text('RSSI : ${result.rssi} dBm'),
             ),
-          ])),
-          const SizedBox(height: 16),
-          EmsiSectionCard(title: 'NFC / NDEF', icon: Icons.nfc, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ]));
+    final nfcPanel = EmsiSectionCard(title: 'NFC / NDEF', icon: Icons.nfc, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(_supported ? _nfcStatus : 'Non pris en charge'),
           Wrap(
             spacing: 8,
@@ -283,9 +275,18 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
             'Lecture seule. Les contenus des tags sont affichés comme texte non vérifié.',
           ),
           for (final record in _records) SelectableText(record),
-          ])),
+          ]));
+    return Scaffold(
+      appBar: AppBar(title: const Text('Connectivité')),
+      body: SafeArea(child: Center(child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: AppTheme.utilityWidth),
+        child: ListView(padding: const EdgeInsets.all(AppTheme.space), children: [
+          if (!_supported) const Padding(padding: EdgeInsets.only(bottom: 12), child: Text('Recherche BLE et NFC indisponibles sur cette plateforme. Utilisez un appareil Android compatible.')),
+          widget.nfcFirst ? nfcPanel : blePanel,
+          const SizedBox(height: AppTheme.space),
+          widget.nfcFirst ? blePanel : nfcPanel,
         ],
-      ),
+      )))),
     );
   }
 }

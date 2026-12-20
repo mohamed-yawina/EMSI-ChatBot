@@ -19,6 +19,9 @@ void main() {
       expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Rechercher')).onPressed, isNull);
       expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Lire un tag')).onPressed, isNull);
       expect(find.text('Non pris en charge'), findsNWidgets(2));
+      await tester.pumpWidget(const MaterialApp(home: ConnectivityScreen(nfcFirst: true)));
+      expect(tester.getTopLeft(find.text('NFC / NDEF')).dy, lessThan(tester.getTopLeft(find.text('Bluetooth Low Energy')).dy));
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Lire un tag')).onPressed, isNull);
       await tester.pumpWidget(const SizedBox());
     } finally {
       debugDefaultTargetPlatformOverride = null;

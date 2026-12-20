@@ -22,6 +22,7 @@ class VoiceAvatarScreen extends StatelessWidget {
     required this.onClose,
     this.error,
     this.speaking,
+    this.greeting = 'Bonjour !',
   });
 
   final VoiceAvatarPhase phase;
@@ -35,6 +36,7 @@ class VoiceAvatarScreen extends StatelessWidget {
   final VoidCallback onClose;
   final String? error;
   final ChatMessage? speaking;
+  final String greeting;
 
   @override
   Widget build(BuildContext context) {
@@ -53,17 +55,22 @@ class VoiceAvatarScreen extends StatelessWidget {
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
+              constraints: const BoxConstraints(maxWidth: AppTheme.utilityWidth),
               child: ListView(padding: const EdgeInsets.all(20), children: [
-                const Text('Mode agentique', textAlign: TextAlign.center),
-                Card(child: Padding(padding: const EdgeInsets.symmetric(vertical: AppTheme.space), child: VoiceAvatarOrb(phase: phase))),
+                Text(greeting, textAlign: TextAlign.center, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                const Text('Assistant documentaire · Mode agentique', textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+                Card(child: Padding(padding: const EdgeInsets.all(AppTheme.space), child: Column(children: [
+                VoiceAvatarOrb(phase: phase),
                 Text(switch (phase) {
                   VoiceAvatarPhase.idle => 'Prêt à vous écouter',
                   VoiceAvatarPhase.listening => 'Écoute en cours',
                   VoiceAvatarPhase.thinking => 'Recherche documentaire en cours',
                   VoiceAvatarPhase.speaking => 'Lecture en cours',
                   VoiceAvatarPhase.error => 'Une erreur est survenue',
-                }, textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
+                }, textAlign: TextAlign.center, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+                ]))),
                 if (error != null) Text(error!, textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error)),
                 if (!voiceSupported) const Text('Audio indisponible sur cette plateforme. Vous pouvez saisir votre question.', textAlign: TextAlign.center),
                 const SizedBox(height: 20),
@@ -131,26 +138,26 @@ class _VoiceAvatarOrbState extends State<VoiceAvatarOrb> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final (color, icon, strength) = switch (widget.phase) {
-      VoiceAvatarPhase.idle => (colors.primary, Icons.auto_awesome, 0.035),
-      VoiceAvatarPhase.listening => (colors.tertiary, Icons.mic, 0.12),
-      VoiceAvatarPhase.thinking => (colors.secondary, Icons.auto_awesome, 0.07),
-      VoiceAvatarPhase.speaking => (colors.primary, Icons.graphic_eq, 0.15),
-      VoiceAvatarPhase.error => (colors.error, Icons.error_outline, 0.0),
+    final (color, background, foreground, icon, strength) = switch (widget.phase) {
+      VoiceAvatarPhase.idle => (colors.primary, colors.primaryContainer, colors.onPrimaryContainer, Icons.auto_awesome, 0.035),
+      VoiceAvatarPhase.listening => (colors.tertiary, colors.tertiaryContainer, colors.onTertiaryContainer, Icons.mic, 0.12),
+      VoiceAvatarPhase.thinking => (colors.secondary, colors.secondaryContainer, colors.onSecondaryContainer, Icons.auto_awesome, 0.07),
+      VoiceAvatarPhase.speaking => (colors.primary, colors.primaryContainer, colors.onPrimaryContainer, Icons.graphic_eq, 0.15),
+      VoiceAvatarPhase.error => (colors.error, colors.errorContainer, colors.onErrorContainer, Icons.error_outline, 0.0),
     };
-    return SizedBox(height: 220, child: Center(
+    return SizedBox(height: 190, child: Center(
       child: AnimatedBuilder(animation: _pulse, builder: (context, _) {
         final wave = (1 + math.sin(_pulse.value * math.pi * 2)) / 2;
         return Stack(alignment: Alignment.center, children: [
           for (var i = 0; i < 3; i++)
-            Container(width: 150 + i * 20 + wave * strength * 100, height: 150 + i * 20 + wave * strength * 100,
+            Container(width: 125 + i * 20 + wave * strength * 100, height: 125 + i * 20 + wave * strength * 100,
               decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: color.withValues(alpha: 0.32 - i * 0.08)))),
           Transform.scale(scale: 1 + wave * strength, child: Container(
-            width: 140, height: 140,
+            width: 120, height: 120,
             decoration: BoxDecoration(shape: BoxShape.circle,
-              gradient: RadialGradient(center: const Alignment(-0.4, -0.5), colors: [colors.surface, color, colors.onSurface]),
+              color: background,
               boxShadow: [BoxShadow(color: color.withValues(alpha: 0.38), blurRadius: 32, spreadRadius: 3)]),
-            child: Icon(icon, size: 48, color: Colors.white),
+            child: Icon(icon, size: 48, color: foreground),
           )),
         ]);
       }),

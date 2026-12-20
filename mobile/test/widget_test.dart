@@ -703,6 +703,9 @@ void main() {
     expect(find.text('demo@example.test'), findsNWidgets(2));
     expect(find.text('Conversations'), findsWidgets);
     expect(find.text('Votre espace EMSI'), findsOneWidget);
+    expect(find.text('Bonjour, Demo'), findsOneWidget);
+    expect(tester.widget<ListTile>(find.byKey(const ValueKey('navigation-dashboard'))).selected, isTrue);
+    expect(tester.widget<ListTile>(find.byKey(const ValueKey('navigation-historique'))).selected, isFalse);
     expect(
       find.byKey(const ValueKey('dashboard-conversation-conversation-a')),
       findsOneWidget,

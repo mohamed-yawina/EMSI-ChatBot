@@ -19,6 +19,9 @@ class PersonalDashboard extends StatelessWidget {
     this.onVoiceAvatar,
     this.onCampusMap,
     this.onConnectivity,
+    this.onNfc,
+    this.onCamera,
+    this.displayName,
   });
 
   final String? email;
@@ -33,6 +36,9 @@ class PersonalDashboard extends StatelessWidget {
   final VoidCallback? onVoiceAvatar;
   final VoidCallback? onCampusMap;
   final VoidCallback? onConnectivity;
+  final VoidCallback? onNfc;
+  final VoidCallback? onCamera;
+  final Object? displayName;
 
   @override
   Widget build(BuildContext context) {
@@ -45,19 +51,19 @@ class PersonalDashboard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(24, 30, 24, 36),
           children: [
             Container(
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(gradient: AppTheme.brandGradient, borderRadius: BorderRadius.circular(24)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [const EmsiBrandMark(size: 42), const SizedBox(width: 12), Expanded(child: Text('Votre espace EMSI', style: theme.textTheme.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)))]),
-            const SizedBox(height: 16),
-            Text('Bonjour,', style: theme.textTheme.titleMedium?.copyWith(color: Colors.white)),
+            const SizedBox(height: 12),
+            Text(emsiGreeting(displayName: displayName, email: email), style: theme.textTheme.headlineSmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
             const SizedBox(height: 3),
             Text(
               key: const ValueKey('dashboard-user-email'),
               email ?? 'votre espace EMSI',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.headlineSmall?.copyWith(
+              style: theme.textTheme.bodyMedium?.copyWith(
                 color: Colors.white,
                 fontWeight: FontWeight.w800,
               ),
@@ -231,7 +237,7 @@ class PersonalDashboard extends StatelessWidget {
                     onTap: () => onOpenConversation(conversation),
                   ),
                 ),
-            if (onVoiceAvatar != null || onCampusMap != null || onConnectivity != null) ...[
+            if (onVoiceAvatar != null || onCampusMap != null || onConnectivity != null || onCamera != null || onNfc != null) ...[
               const SizedBox(height: 28),
               Text('Accès rapide', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
@@ -240,13 +246,17 @@ class PersonalDashboard extends StatelessWidget {
                 final width = (constraints.maxWidth - 12 * (columns - 1)) / columns;
                 return Wrap(spacing: 12, runSpacing: 12, children: [
                   for (final item in [
-                    ('Assistant vocal', 'Dicter une question', Icons.record_voice_over_outlined, onVoiceAvatar),
-                    ('Carte des campus', 'Localisation et itinéraires', Icons.map_outlined, onCampusMap),
-                    ('Connectivité', 'Bluetooth et NFC', Icons.bluetooth_searching, onConnectivity),
+                    ('Assistant IA', 'Nouvelle conversation', Icons.chat_bubble_outline, isLoading ? null : onNewConversation),
+                    ('Assistant vocal', 'Dicter une question', Icons.mic, onVoiceAvatar),
+                    ('Caméra', 'Interroger une image', Icons.photo_camera, onCamera),
+                    ('Carte des campus', 'Localisation et itinéraires', Icons.map, onCampusMap),
+                    ('Bluetooth BLE', 'Rechercher des appareils', Icons.bluetooth, onConnectivity),
+                    ('NFC', 'Lire un tag', Icons.nfc, onNfc),
                   ])
                     if (item.$4 != null)
                       SizedBox(width: width, child: Card(child: ListTile(
-                        leading: Icon(item.$3, color: colors.primary),
+                        key: ValueKey('dashboard-shortcut-${item.$1}'),
+                        leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: colors.primaryContainer, borderRadius: BorderRadius.circular(10)), child: Icon(item.$3, color: colors.onPrimaryContainer)),
                         title: Text(item.$1), subtitle: Text(item.$2),
                         trailing: const Icon(Icons.arrow_forward_rounded), onTap: item.$4,
                       ))),

@@ -108,7 +108,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Carte des campus')),
       body: SafeArea(
-        child: ListView(
+        child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: AppTheme.contentWidth), child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
             FilledButton.icon(
@@ -219,7 +219,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                 ),
               ))),
           ],
-        ),
+        ))),
       ),
     );
   }

@@ -6,12 +6,13 @@ class AppTheme {
   static const Color lightBackground = Color(0xFFF3F6F4);
   static const Color lightGreen = Color(0xFFE1F3E9);
   static const Color text = Color(0xFF10271E);
-  static const Color emerald = Color(0xFF13986A);
+  static const Color emerald = Color(0xFF087A50);
   static const Color darkBackground = Color(0xFF0C1712);
   static const double space = 16;
   static const double radius = 20;
   static const double controlSize = 48;
-  static const double contentWidth = 1120;
+  static const double contentWidth = 960;
+  static const double utilityWidth = 760;
 
   static const brandGradient = LinearGradient(
     begin: Alignment.topLeft,
@@ -75,9 +76,12 @@ class AppTheme {
     scaffoldBackgroundColor: background,
     fontFamily: 'Roboto',
     visualDensity: VisualDensity.standard,
+    iconTheme: IconThemeData(color: scheme.onSurfaceVariant),
+    listTileTheme: ListTileThemeData(iconColor: scheme.onSurfaceVariant, textColor: scheme.onSurface),
     appBarTheme: AppBarTheme(
       backgroundColor: scheme.surface,
       foregroundColor: scheme.onSurface,
+      iconTheme: IconThemeData(color: scheme.onSurface),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       centerTitle: false,

@@ -873,6 +873,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         onProfile: widget.onProfile,
         conversations: _conversations,
         activeConversationId: _activeConversationId,
+        destination: _repository == null || _activeConversationId != null || _transientChatVisible
+            ? SidebarDestination.chat
+            : _dashboardVisible
+            ? SidebarDestination.dashboard
+            : _favoritesOnly ? SidebarDestination.favorites : SidebarDestination.history,
         searchQuery: _searchQuery,
         searchController: _searchController,
         showArchived: _showArchived,
@@ -900,10 +905,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const CampusMapScreen()));
   }
 
-  void _openConnectivity() {
+  void _openConnectivity({bool nfcFirst = false}) {
     _stopVoice();
-    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const ConnectivityScreen()));
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => ConnectivityScreen(nfcFirst: nfcFirst)));
   }
+
+  Future<void> _openDashboardCamera() async {
+    if (_repository == null || _accessToken?.isNotEmpty != true) {
+      _showNotice('Connectez-vous pour joindre une image à une conversation.');
+      return;
+    }
+    if (_isLoading || _isPickingImage || _isCreatingConversation || _isLoadingMessages) return;
+    setState(() {
+      _dashboardVisible = false;
+      _transientChatVisible = true;
+    });
+    await _pickImage(source: _imagePicker.supportsCamera ? ChatImageSource.camera : ChatImageSource.gallery);
+  }
+
+  Object? get _displayName => widget.supabaseClient?.auth.currentUser?.userMetadata?['full_name'];
 
   void _openVoiceAvatar() {
     if (_repository == null || _accessToken?.isNotEmpty != true) {
@@ -944,6 +964,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final phase = _isLoading ? VoiceAvatarPhase.thinking : _listening ? VoiceAvatarPhase.listening : _speaking != null ? VoiceAvatarPhase.speaking : error != null ? VoiceAvatarPhase.error : VoiceAvatarPhase.idle;
       return VoiceAvatarScreen(
         phase: phase,
+        greeting: emsiGreeting(displayName: authenticated ? _displayName : null, email: authenticated ? widget.profileEmail : null),
         controller: _controller,
         messages: authenticated ? _messages : const [],
         voiceSupported: authenticated && _voice.supported,
@@ -1054,15 +1075,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildWorkspace() {
-    if (_repository != null &&
-        _activeConversationId == null &&
-        _dashboardVisible) {
+    if (_repository != null && _activeConversationId == null) {
       if (_isLoadingMessages) {
         return const Center(child: CircularProgressIndicator());
       }
       if (_dashboardVisible) {
         return PersonalDashboard(
           email: widget.profileEmail,
+          displayName: _displayName,
           stats: _dashboardStats,
           recentConversations: _conversations
               .where((conversation) => !conversation.isArchived)
@@ -1077,6 +1097,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           onVoiceAvatar: _openVoiceAvatar,
           onCampusMap: _openCampusMap,
           onConnectivity: _openConnectivity,
+          onNfc: () => _openConnectivity(nfcFirst: true),
+          onCamera: _openDashboardCamera,
         );
       }
       if (!_transientChatVisible) return _buildHistoryWorkspace();

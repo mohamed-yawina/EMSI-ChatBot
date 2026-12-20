@@ -5,6 +5,8 @@ import '../services/image_selection_service.dart';
 import '../theme/app_theme.dart';
 import 'emsi_brand.dart';
 
+enum SidebarDestination { chat, dashboard, history, favorites }
+
 class AppSidebar extends StatelessWidget {
   const AppSidebar({
     super.key,
@@ -30,6 +32,7 @@ class AppSidebar extends StatelessWidget {
     this.onCampusMap,
     this.onConnectivity,
     this.onVoiceAvatar,
+    this.destination = SidebarDestination.chat,
     this.onSearchChanged,
     this.onArchivedChanged,
     this.onOpenConversation,
@@ -62,6 +65,7 @@ class AppSidebar extends StatelessWidget {
   final VoidCallback? onCampusMap;
   final VoidCallback? onConnectivity;
   final VoidCallback? onVoiceAvatar;
+  final SidebarDestination destination;
   final ValueChanged<String>? onSearchChanged;
   final ValueChanged<bool>? onArchivedChanged;
   final ValueChanged<ConversationSummary>? onOpenConversation;
@@ -194,36 +198,44 @@ class AppSidebar extends StatelessWidget {
             _CompactNavigationButton(
               tooltip: 'Chat',
               icon: Icons.chat_bubble_rounded,
-              selected: true,
-              onPressed: _closeIfNeeded,
+              selected: destination == SidebarDestination.chat,
+              onPressed: destination == SidebarDestination.chat ? _closeIfNeeded : onNewConversation,
             ),
             _CompactNavigationButton(
-              tooltip: 'Dashboard — indisponible actuellement',
+              tooltip: onDashboard == null ? 'Dashboard — indisponible actuellement' : 'Dashboard',
               icon: Icons.space_dashboard_outlined,
+              selected: destination == SidebarDestination.dashboard,
               onPressed: onDashboard == null ? null : _closeAndDashboard,
             ),
             _CompactNavigationButton(
-              tooltip: 'Historique — indisponible actuellement',
+              tooltip: onHistory == null ? 'Historique — indisponible actuellement' : 'Historique',
               icon: Icons.history_rounded,
+              selected: destination == SidebarDestination.history,
               onPressed: onHistory == null ? null : _closeAndHistory,
             ),
+            if (onFavorites != null)
+              _CompactNavigationButton(
+                tooltip: 'Favoris', icon: Icons.star_outline_rounded,
+                selected: destination == SidebarDestination.favorites,
+                onPressed: _closeAndFavorites,
+              ),
             const SizedBox(height: 12),
             if (onCampusMap != null)
               _CompactNavigationButton(
                 tooltip: 'Carte des campus',
-                icon: Icons.map_outlined,
+                icon: Icons.map,
                 onPressed: _openCampusMap,
               ),
             if (onConnectivity != null)
               _CompactNavigationButton(
                 tooltip: 'Connectivité',
-                icon: Icons.bluetooth_searching,
+                icon: Icons.bluetooth,
                 onPressed: _openConnectivity,
               ),
             if (onVoiceAvatar != null)
               _CompactNavigationButton(
                 tooltip: 'Assistant vocal',
-                icon: Icons.record_voice_over_outlined,
+                icon: Icons.mic,
                 onPressed: _openVoiceAvatar,
               ),
             Tooltip(
@@ -325,32 +337,28 @@ class AppSidebar extends StatelessWidget {
             _NavigationEntry(
               title: 'Dashboard',
               icon: Icons.space_dashboard_outlined,
-              selected:
-                  activeConversationId == null &&
-                  onDashboard != null &&
-                  !showArchived &&
-                  !favoritesOnly,
+              selected: destination == SidebarDestination.dashboard,
               unavailable: onDashboard == null,
               onTap: _closeAndDashboard,
             ),
             _NavigationEntry(
               title: 'Historique',
               icon: Icons.history_rounded,
-              selected: onHistory != null && activeConversationId == null,
+              selected: destination == SidebarDestination.history,
               unavailable: onHistory == null,
               onTap: _closeAndHistory,
             ),
             _NavigationEntry(
               title: 'Favoris',
               icon: Icons.star_outline_rounded,
-              selected: favoritesOnly,
+              selected: destination == SidebarDestination.favorites,
               unavailable: onFavorites == null,
               onTap: _closeAndFavorites,
             ),
             if (onCampusMap != null)
               _NavigationEntry(
                 title: 'Carte des campus',
-                icon: Icons.map_outlined,
+                icon: Icons.map,
                 selected: false,
                 unavailable: false,
                 onTap: _openCampusMap,
@@ -358,7 +366,7 @@ class AppSidebar extends StatelessWidget {
             if (onConnectivity != null)
               _NavigationEntry(
                 title: 'Connectivité',
-                icon: Icons.bluetooth_searching,
+                icon: Icons.bluetooth,
                 selected: false,
                 unavailable: false,
                 onTap: _openConnectivity,
@@ -366,7 +374,7 @@ class AppSidebar extends StatelessWidget {
             if (onVoiceAvatar != null)
               _NavigationEntry(
                 title: 'Assistant vocal',
-                icon: Icons.record_voice_over_outlined,
+                icon: Icons.mic,
                 selected: false,
                 unavailable: false,
                 onTap: _openVoiceAvatar,
@@ -640,11 +648,12 @@ class _CompactNavigationButton extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: IconButton(
+          isSelected: selected,
           onPressed: onPressed,
           style: IconButton.styleFrom(
             backgroundColor: selected ? colors.primaryContainer : null,
             foregroundColor: selected
-                ? colors.primary
+                ? colors.onPrimaryContainer
                 : colors.onSurfaceVariant,
             disabledForegroundColor: colors.onSurfaceVariant.withValues(
               alpha: 0.45,
@@ -687,7 +696,7 @@ class _NavigationEntry extends StatelessWidget {
         selected: selected,
         enabled: !unavailable,
         selectedTileColor: colors.primaryContainer,
-        selectedColor: colors.primary,
+        selectedColor: colors.onPrimaryContainer,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
         leading: Icon(icon, size: 20),
         title: Text(title),
