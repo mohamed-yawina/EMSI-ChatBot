@@ -18,10 +18,32 @@ class CampusMapScreen extends StatefulWidget {
 }
 
 class _CampusMapScreenState extends State<CampusMapScreen> {
+  // Approximate map viewport for Morocco, never a campus location.
+  static const _moroccoCenter = LatLng(31.8, -6.8);
   final _map = MapController();
   LatLng? _position;
   bool _busy = false;
   String? _error;
+  String? _city;
+  String _query = '';
+
+  void _zoom(double delta) {
+    final camera = _map.camera;
+    _map.move(camera.center, (camera.zoom + delta).clamp(2.0, 19.0).toDouble());
+  }
+
+  void _details(CampusLocation campus) {
+    final distance = _position == null ? null : campus.distanceKm(_position!);
+    showModalBottomSheet<void>(context: context, showDragHandle: true, builder: (context) => SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.all(AppTheme.space), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(campus.name, style: Theme.of(context).textTheme.titleLarge),
+      Text('${campus.address}, ${campus.city}, Maroc'),
+      const Text('Adresse documentée — Brochure EMSI, p. 39'),
+      Text(campus.verifiedPosition == null ? 'Coordonnées non vérifiées — confirmez la destination dans Google Maps.' : 'Coordonnées vérifiées'),
+      if (distance != null) Text('${distance.toStringAsFixed(1)} km à vol d’oiseau'),
+      if (campus.verifiedPosition != null) OutlinedButton.icon(onPressed: () { Navigator.of(context).pop(); _map.move(campus.verifiedPosition!, 15); }, icon: const Icon(Icons.location_on), label: const Text('Voir sur la carte')),
+      FilledButton.icon(onPressed: () => _open(campus.directions), icon: const Icon(Icons.directions), label: const Text('Itinéraire Google Maps')),
+    ]))));
+  }
 
   Future<void> _locate() async {
     if (_busy) return;
@@ -102,15 +124,24 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
   @override
   Widget build(BuildContext context) {
     final position = _position;
+    final campuses = filterCampuses(emsiCampuses, city: _city, query: _query, origin: position);
+    final cities = emsiCampuses.map((campus) => campus.city).toSet().toList()..sort();
     final nearest = position == null
         ? null
-        : nearestCampus(position, emsiCampuses);
+        : nearestCampus(position, campuses);
     return Scaffold(
       appBar: AppBar(title: const Text('Carte des campus')),
       body: SafeArea(
         child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: AppTheme.contentWidth), child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            TextField(key: const ValueKey('campus-search'), onChanged: (value) => setState(() => _query = value), decoration: const InputDecoration(labelText: 'Rechercher un campus', prefixIcon: Icon(Icons.search))),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              ChoiceChip(label: const Text('Toutes les villes'), selected: _city == null, onSelected: (_) => setState(() => _city = null)),
+              for (final city in cities) ChoiceChip(label: Text(city), selected: _city == city, onSelected: (selected) => setState(() => _city = selected ? city : null)),
+            ]),
+            const SizedBox(height: 8),
             FilledButton.icon(
               onPressed: _busy ? null : _locate,
               icon: _busy
@@ -137,8 +168,10 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                   FlutterMap(
                     mapController: _map,
                     options: const MapOptions(
-                      initialCenter: LatLng(0, 0),
-                      initialZoom: 2,
+                      initialCenter: _moroccoCenter,
+                      initialZoom: 5,
+                      minZoom: 2,
+                      maxZoom: 19,
                     ),
                     children: [
                       TileLayer(
@@ -157,23 +190,27 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                                 size: 32,
                               ),
                             ),
-                          for (final campus in emsiCampuses)
+                          for (final campus in campuses)
                             if (campus.verifiedPosition != null)
                               Marker(
                                 point: campus.verifiedPosition!,
-                                child: Tooltip(
-                                  message: campus.name,
-                                  child: const Icon(
-                                    Icons.location_on,
-                                    color: Colors.red,
-                                    size: 36,
-                                  ),
+                                width: 48, height: 48,
+                                child: IconButton(
+                                  tooltip: campus.name,
+                                  onPressed: () => _details(campus),
+                                  icon: const Icon(Icons.location_on, color: Colors.red, size: 36),
                                 ),
                               ),
                         ],
                       ),
                     ],
                   ),
+                  Positioned(top: 8, right: 8, child: Material(borderRadius: BorderRadius.circular(12), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(tooltip: 'Zoom avant', onPressed: () => _zoom(1), icon: const Icon(Icons.add)),
+                    IconButton(tooltip: 'Zoom arrière', onPressed: () => _zoom(-1), icon: const Icon(Icons.remove)),
+                    IconButton(tooltip: 'Recentrer sur ma position', onPressed: position == null ? null : () => _map.move(position, 13), icon: const Icon(Icons.my_location)),
+                    IconButton(tooltip: 'Vue du Maroc', onPressed: () => _map.move(_moroccoCenter, 5), icon: const Icon(Icons.public)),
+                  ]))),
                   Positioned(
                     bottom: 0,
                     right: 0,
@@ -194,15 +231,18 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
             )),
             const SizedBox(height: 12),
             if (nearest != null)
-              Text('Campus vérifié le plus proche : ${nearest.name}'),
+              Text('Campus vérifié le plus proche des résultats : ${nearest.name}'),
             if (nearest == null)
               const Text(
                 'Distance et campus le plus proche indisponibles sans position et coordonnées vérifiées.',
               ),
             const Text('Adresses documentées — Brochure EMSI, p. 39'),
-            for (final campus in emsiCampuses)
+            Text('${campuses.length} campus · ${position == null ? 'Ordre alphabétique' : 'Distance vérifiée puis ordre alphabétique'}'),
+            if (campuses.isEmpty) const Text('Aucun campus ne correspond à la recherche.'),
+            for (final campus in campuses)
               Padding(padding: const EdgeInsets.only(top: 8), child: Card(child: ListTile(
                 title: Text(campus.name),
+                onTap: () => _details(campus),
                 subtitle: Text(
                   '${campus.address}\n${campus.verifiedPosition == null
                       ? 'Coordonnées non vérifiées — itinéraire par adresse, destination à confirmer dans Google Maps'

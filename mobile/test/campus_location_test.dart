@@ -48,5 +48,15 @@ void main() {
     expect(unknown.distanceKm(origin), isNull);
     expect(near.directions.queryParameters['destination'], '0.0,0.1');
     expect(near.directions.queryParameters.containsKey('origin'), isFalse);
+    expect(filterCampuses([far, unknown, near], origin: origin), [near, far, unknown]);
+    expect(filterCampuses([far, unknown, near], query: 'unknown', origin: origin), [unknown]);
+  });
+
+  test('city and address search combine without inventing coordinates', () {
+    final results = filterCampuses(emsiCampuses, city: 'Casablanca', query: 'aeropostale');
+    expect(results.single.name, 'Casa Anfa');
+    expect(results.single.verifiedPosition, isNull);
+    expect(filterCampuses(emsiCampuses, query: 'fes').single.city, 'Fès');
+    expect(filterCampuses(emsiCampuses, city: 'Rabat', query: 'aeropostale'), isEmpty);
   });
 }

@@ -47,6 +47,29 @@ CampusLocation? nearestCampus(
   return nearest;
 }
 
+List<CampusLocation> filterCampuses(Iterable<CampusLocation> campuses, {
+  String? city, String query = '', LatLng? origin,
+}) {
+  String normalize(String value) => value.toLowerCase().trim()
+      .replaceAll(RegExp('[àâä]'), 'a').replaceAll(RegExp('[éèêë]'), 'e')
+      .replaceAll(RegExp('[îï]'), 'i').replaceAll(RegExp('[ôö]'), 'o')
+      .replaceAll(RegExp('[ùûü]'), 'u').replaceAll('ç', 'c');
+  final search = normalize(query);
+  final results = campuses.where((campus) =>
+      (city == null || campus.city == city) &&
+      normalize('${campus.name} ${campus.address} ${campus.city}').contains(search)).toList();
+  results.sort((a, b) {
+    if (origin != null) {
+      final distanceA = a.distanceKm(origin) ?? double.infinity;
+      final distanceB = b.distanceKm(origin) ?? double.infinity;
+      final comparison = distanceA.compareTo(distanceB);
+      if (comparison != 0) return comparison;
+    }
+    return a.name.compareTo(b.name);
+  });
+  return results;
+}
+
 // Brochure-EMSI, printed page 39. Addresses are documented; GPS coordinates
 // are not supplied by the brochure. Add positions only after source verification.
 const emsiCampuses = [
