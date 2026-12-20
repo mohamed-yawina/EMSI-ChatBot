@@ -14,7 +14,7 @@ class _NativeSpeechOutput implements FrenchSpeechOutput {
   bool _queued = false;
 
   @override
-  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted}) async {
+  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted, ValueChanged<VoicePlaybackCue>? onCue}) async {
     if (_active != null || _stopping != null) return VoicePlaybackResult.cancelled;
     final playback = Completer<VoicePlaybackResult>();
     _active = playback;
@@ -55,15 +55,41 @@ class _NativeSpeechOutput implements FrenchSpeechOutput {
       await _tts.awaitSpeakCompletion(false);
       if (cancelled()) return await playback.future;
       var started = false;
+      var paused = false;
+      var lastBoundary = -1;
+      bool active() => identical(_active, playback) && !cancelled() && started;
       _tts.setStartHandler(() {
         if (identical(_active, playback) && !cancelled()) {
           started = true;
           startupDeadline?.cancel();
           onStarted?.call();
+          if (onCue != null) {
+            try { onCue(speechPlanCue(text)); } catch (_) { /* Optional animation hint. */ }
+          }
         }
       });
       _tts.setCompletionHandler(() {
         if (started) finish(VoicePlaybackResult.completed);
+      });
+      _tts.setProgressHandler((spokenText, start, end, _) {
+        if (!active() || paused || spokenText != text || start <= lastBoundary || onCue == null) return;
+        try {
+          final cue = wordBoundaryCue(text, start, end: end);
+          if (cue != null) {
+            lastBoundary = start;
+            onCue(cue);
+          }
+        } catch (_) { /* Optional animation timing must not interrupt playback. */ }
+      });
+      _tts.setPauseHandler(() {
+        if (!active()) return;
+        paused = true;
+        onCue?.call(const VoicePlaybackCue.paused());
+      });
+      _tts.setContinueHandler(() {
+        if (!active()) return;
+        paused = false;
+        onCue?.call(const VoicePlaybackCue.resumed());
       });
       _tts.setCancelHandler(() => finish(VoicePlaybackResult.cancelled));
       _tts.setErrorHandler((_) => finish(VoicePlaybackResult.failed));
@@ -82,6 +108,9 @@ class _NativeSpeechOutput implements FrenchSpeechOutput {
     } finally {
       startupDeadline?.cancel();
       if (identical(_active, playback)) {
+        _tts.setProgressHandler((_, _, _, _) {});
+        _tts.setPauseHandler(() {});
+        _tts.setContinueHandler(() {});
         _active = null;
         _queued = false;
       }

@@ -116,9 +116,8 @@ void main() {
     expect(tester.state(portrait), same(portraitState));
     expect(tester.getSize(portrait).height, greaterThan(initialHeight));
     expect(tester.widget<HumanAvatarPortrait>(portrait).reliefDepth, isTrue);
-    await tester.tap(find.byKey(const ValueKey('avatar-relief-mode')));
-    await tester.pumpAndSettle();
-    expect(tester.widget<HumanAvatarPortrait>(portrait).reliefDepth, isFalse);
+    expect(find.byKey(const ValueKey('avatar-relief-mode')), findsNothing);
+    expect(tester.widget<HumanAvatarPortrait>(portrait).reliefDepth, isTrue);
     expect(tester.widget<HumanAvatarPortrait>(portrait).advancedDepth, isTrue);
     expect(tester.state(portrait), same(portraitState));
     expect(find.byKey(const ValueKey('avatar-conversation-scroll')), findsNothing);
@@ -128,9 +127,8 @@ void main() {
     await tester.ensureVisible(stop);
     await tester.tap(stop);
     expect(stops, 1);
-    await tester.tap(find.byKey(const ValueKey('avatar-depth-mode')));
-    await tester.pumpAndSettle();
-    expect(tester.widget<HumanAvatarPortrait>(portrait).advancedDepth, isFalse);
+    expect(find.byKey(const ValueKey('avatar-depth-mode')), findsNothing);
+    expect(tester.widget<HumanAvatarPortrait>(portrait).advancedDepth, isTrue);
     expect(tester.state(portrait), same(portraitState));
     await tester.tap(find.byTooltip('Quitter le plein écran'));
     await tester.pumpAndSettle();

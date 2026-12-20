@@ -27,6 +27,7 @@ class FakeVoice implements ChatVoiceService {
   Completer<VoicePlaybackResult>? playback;
   VoicePlaybackResult? nextPlaybackResult;
   VoidCallback? playbackStarted;
+  ValueChanged<VoicePlaybackCue>? playbackCue;
   @override
   Future<void> listen({
     required ValueChanged<String> onText,
@@ -50,7 +51,7 @@ class FakeVoice implements ChatVoiceService {
   }
 
   @override
-  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted}) async {
+  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted, ValueChanged<VoicePlaybackCue>? onCue}) async {
     if (recording) overlapped = true;
     spoken.add(text);
     final immediate = nextPlaybackResult;
@@ -58,6 +59,7 @@ class FakeVoice implements ChatVoiceService {
     if (immediate != null) return immediate;
     playback = Completer<VoicePlaybackResult>();
     playbackStarted = onStarted;
+    playbackCue = onCue;
     onStarted?.call();
     return playback!.future;
   }
@@ -188,15 +190,27 @@ void main() {
     voice.done!();
     await tester.pumpAndSettle();
     expect(voice.spoken, ['Réponse']);
+    final boundary = VoicePlaybackCue.word(characters: 7);
+    voice.playbackCue?.call(boundary);
+    await tester.pump();
+    expect(tester.widget<VoiceAvatarScreen>(find.byType(VoiceAvatarScreen)).speechCue, same(boundary));
+    voice.playbackCue?.call(const VoicePlaybackCue.paused());
+    await tester.pump();
+    expect(find.text('Lecture en pause'), findsOneWidget);
+    voice.playbackCue?.call(const VoicePlaybackCue.resumed());
+    await tester.pump();
+    expect(find.text('Lecture en cours'), findsOneWidget);
     voice.playback!.complete(VoicePlaybackResult.cancelled);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
     voice.playbackStarted?.call(); // Late callback from the cancelled attempt.
+    voice.playbackCue?.call(const VoicePlaybackCue.word(characters: 4));
     await tester.pump();
     final avatar = tester.widget<VoiceAvatarScreen>(find.byType(VoiceAvatarScreen));
     expect(avatar.error, isNull);
     expect(avatar.phase, VoiceAvatarPhase.idle);
+    expect(avatar.speechCue, isNull);
     expect(voice.listenCalls, 1);
     expect(voice.overlapped, isFalse);
   });

@@ -105,6 +105,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _listeningStarted = false;
   ChatMessage? _speaking;
   bool _speechStarted = false;
+  VoicePlaybackCue? _speechCue;
   int _voiceEpoch = 0;
   Future<void>? _voiceCleanup;
   bool _avatarVisible = false;
@@ -489,6 +490,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _listeningStarted = false;
       _speaking = null;
       _speechStarted = false;
+      _speechCue = null;
       if (!preserveAvatarCycle) _avatarContinuous = false;
     });
     if (active) _queueVoiceCleanup();
@@ -521,6 +523,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _listeningStarted = false;
       _speaking = null;
       _speechStarted = false;
+      _speechCue = null;
     });
     try {
       await _voiceCleanup;
@@ -588,6 +591,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _listeningStarted = false;
       _speaking = message;
       _speechStarted = false;
+      _speechCue = null;
       if (resumeAvatarEpoch == null) _avatarContinuous = false;
     });
     var completed = false;
@@ -598,6 +602,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted || epoch != _voiceEpoch || (_avatarVisible && !_avatarAuthorized) || !_voiceForeground) return;
       final result = await _voice.speak(message.text, onStarted: () {
         if (mounted && epoch == _voiceEpoch && _speaking == message) setState(() => _speechStarted = true);
+      }, onCue: (cue) {
+        if (mounted && epoch == _voiceEpoch && _speaking == message && _speechStarted &&
+            _avatarVisible && _avatarAuthorized && _voiceForeground) {
+          setState(() => _speechCue = cue);
+        }
       });
       if (!mounted || epoch != _voiceEpoch) return;
       completed = result == VoicePlaybackResult.completed;
@@ -613,7 +622,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _reportPlaybackFailure(message, VoicePlaybackResult.failed);
       }
     } finally {
-      if (mounted && epoch == _voiceEpoch) setState(() { _speaking = null; _speechStarted = false; });
+      if (mounted && epoch == _voiceEpoch) setState(() { _speaking = null; _speechStarted = false; _speechCue = null; });
     }
     if (completed && resumeAvatarEpoch != null && mounted && epoch == _voiceEpoch &&
         _avatarVisible && _avatarContinuous && _avatarAuthorized && resumeAvatarEpoch == _avatarEpoch) {
@@ -1139,6 +1148,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         onContinuousChanged: _setAvatarContinuous,
         authenticated: authenticated,
         speaking: _speaking,
+        speechCue: authenticated && _speechStarted ? _speechCue : null,
         onMicrophone: _toggleMicrophone,
         onStop: _interruptAvatar,
         onSend: _sendAvatarQuestion,

@@ -3,10 +3,15 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
+import '../services/voice_playback.dart';
 import '../widgets/chat_message_bubble.dart';
 import '../widgets/avatar_relief.dart';
+import '../widgets/avatar_renderer.dart';
+import '../widgets/avatar_lip_sync.dart';
+import '../widgets/avatar_body_motion.dart';
+import '../widgets/avatar_depth_lighting.dart';
 
-enum VoiceAvatarPhase { idle, listening, thinking, speaking, error }
+export '../widgets/avatar_renderer.dart';
 
 class VoiceAvatarScreen extends StatefulWidget {
   const VoiceAvatarScreen({
@@ -23,6 +28,7 @@ class VoiceAvatarScreen extends StatefulWidget {
     this.error,
     this.onRetryPlayback,
     this.speaking,
+    this.speechCue,
     this.greeting = 'Bonjour !',
     this.audioStarting = false,
     this.autoSpeak = true,
@@ -44,6 +50,7 @@ class VoiceAvatarScreen extends StatefulWidget {
   final String? error;
   final VoidCallback? onRetryPlayback;
   final ChatMessage? speaking;
+  final VoicePlaybackCue? speechCue;
   final String greeting;
   final bool audioStarting;
   final bool autoSpeak;
@@ -60,9 +67,6 @@ class _VoiceAvatarScreenState extends State<VoiceAvatarScreen> {
   final _portraitKey = GlobalKey();
   final _transcriptStorage = PageStorageBucket();
   bool _immersive = false;
-  bool _advancedDepth = true;
-  bool _reliefDepth = true;
-
   void _exitOrClose() {
     if (_immersive) {
       setState(() => _immersive = false);
@@ -88,7 +92,7 @@ class _VoiceAvatarScreenState extends State<VoiceAvatarScreen> {
       VoiceAvatarPhase.idle => 'Prêt à vous écouter',
       VoiceAvatarPhase.listening => 'Écoute en cours',
       VoiceAvatarPhase.thinking => 'Recherche documentaire en cours',
-      VoiceAvatarPhase.speaking => 'Lecture en cours',
+      VoiceAvatarPhase.speaking => widget.speechCue?.kind == VoicePlaybackCueKind.paused ? 'Lecture en pause' : 'Lecture en cours',
       VoiceAvatarPhase.error => 'Une erreur est survenue',
     };
     return PopScope(
@@ -99,18 +103,6 @@ class _VoiceAvatarScreenState extends State<VoiceAvatarScreen> {
           leading: IconButton(tooltip: _immersive ? 'Quitter le plein écran' : 'Retour au chat', onPressed: _exitOrClose, icon: Icon(_immersive ? Icons.fullscreen_exit : Icons.arrow_back)),
           title: const Text('Assistant vocal'),
           actions: [
-            if (_advancedDepth) IconButton(
-              key: const ValueKey('avatar-relief-mode'),
-              tooltip: _reliefDepth ? 'Activer le rendu V4' : 'Activer le relief V4.5',
-              onPressed: () => setState(() => _reliefDepth = !_reliefDepth),
-              icon: Icon(_reliefDepth ? Icons.threed_rotation : Icons.view_in_ar),
-            ),
-            IconButton(
-              key: const ValueKey('avatar-depth-mode'),
-              tooltip: _advancedDepth ? 'Activer le rendu V3.5' : 'Activer la profondeur avancée',
-              onPressed: () => setState(() => _advancedDepth = !_advancedDepth),
-              icon: Icon(_advancedDepth ? Icons.layers : Icons.layers_clear),
-            ),
             if (!_immersive) IconButton(
               key: const ValueKey('avatar-fullscreen'),
               tooltip: 'Plein écran',
@@ -144,7 +136,8 @@ class _VoiceAvatarScreenState extends State<VoiceAvatarScreen> {
                 ])));
                 Widget stage({required bool compact}) => _AvatarStage(
                   phase: phase, greeting: greeting, status: audioStarting ? 'Préparation audio…' : status,
-                  compact: compact, portraitKey: _portraitKey, advancedDepth: _advancedDepth, reliefDepth: _reliefDepth,
+                  compact: compact, portraitKey: _portraitKey,
+                  speechCue: widget.speechCue,
                 );
                 final controls = Card(child: Padding(padding: const EdgeInsets.all(10), child: Column(mainAxisSize: MainAxisSize.min, children: [
                 if (error != null) Semantics(liveRegion: true, child: Text(error, textAlign: TextAlign.center, style: TextStyle(color: colors.error))),
@@ -206,19 +199,18 @@ class _VoiceAvatarScreenState extends State<VoiceAvatarScreen> {
 }
 
 class _AvatarStage extends StatelessWidget {
-  const _AvatarStage({required this.phase, required this.greeting, required this.status, required this.compact, required this.portraitKey, required this.advancedDepth, required this.reliefDepth});
+  const _AvatarStage({required this.phase, required this.greeting, required this.status, required this.compact, required this.portraitKey, this.speechCue});
   final VoiceAvatarPhase phase;
   final String greeting;
   final String status;
   final bool compact;
   final Key portraitKey;
-  final bool advancedDepth;
-  final bool reliefDepth;
-
+  final VoicePlaybackCue? speechCue;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final portrait = HumanAvatarPortrait(key: portraitKey, phase: phase, advancedDepth: true, reliefDepth: true, speechCue: speechCue);
     final identity = Column(mainAxisSize: MainAxisSize.min, children: [
       Text('EMSI ChatBot', textAlign: TextAlign.center, style: theme.textTheme.titleLarge?.copyWith(color: colors.primary, fontWeight: FontWeight.w800)),
       if (!compact) Text(greeting, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
@@ -229,13 +221,16 @@ class _AvatarStage extends StatelessWidget {
       child: Text(status, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, color: phase == VoiceAvatarPhase.error ? colors.onErrorContainer : colors.onPrimaryContainer)),
     ));
     return Card(clipBehavior: Clip.antiAlias, child: DecoratedBox(
-      decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [colors.surface, colors.primaryContainer.withValues(alpha: 0.65)])),
+      decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [
+        colors.surface,
+        Color.alphaBlend(colors.primary.withValues(alpha: theme.brightness == Brightness.dark ? 0.075 : 0.035), colors.surfaceContainerLow),
+      ])),
       child: compact ? Row(children: [
-        Expanded(flex: 2, child: HumanAvatarPortrait(key: portraitKey, phase: phase, advancedDepth: advancedDepth, reliefDepth: reliefDepth)),
+        Expanded(flex: 2, child: portrait),
         Expanded(flex: 3, child: Padding(padding: const EdgeInsets.all(4), child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [identity, statusBadge])))),
       ]) : Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 8), child: Column(children: [
         identity,
-        Expanded(child: HumanAvatarPortrait(key: portraitKey, phase: phase, advancedDepth: advancedDepth, reliefDepth: reliefDepth)),
+        Expanded(child: portrait),
         const SizedBox(height: 4), statusBadge,
       ])),
     ));
@@ -261,8 +256,33 @@ HumanAvatarFrame humanAvatarFrame(VoiceAvatarPhase phase, double progress, {requ
   VoiceAvatarPhase.error => HumanAvatarFrame.error,
 };
 
-/// A rhythmic mouth animation for active playback. The service supplies no
-/// phoneme or audio timing data; these are transitions between whole portraits.
+/// Irregular, bounded idle blink cadence. No additional timer or ticker is
+/// needed; the caller uses elapsed active animation time.
+double avatarIdleBlinkAmount(double seconds, {bool reducedMotion = false}) {
+  if (reducedMotion || !seconds.isFinite || seconds < 0) return 0;
+  final time = seconds % 24.0;
+  final cycle = (seconds / 24).floor();
+  for (final anchor in const [2.65, 6.45, 9.18, 9.55, 14.4, 18.65, 22.6]) {
+    // Keep paired blinks close while avoiding an identical schedule each cycle.
+    final slot = anchor >= 9 && anchor < 10 ? 9.0 : anchor;
+    final start = anchor + (cycle == 0 ? 0 : 0.38 * math.sin(cycle * 1.73 + slot * 0.61));
+    final elapsed = time - start;
+    if (elapsed < 0 || elapsed >= 0.20) continue;
+    if (elapsed < 0.055) return Curves.easeInOut.transform(elapsed / 0.055);
+    if (elapsed < 0.105) return 1;
+    return 1 - Curves.easeInOut.transform(((elapsed - 0.105) / 0.095).clamp(0.0, 1.0).toDouble());
+  }
+  return 0;
+}
+
+double avatarJawAmount(HumanAvatarFrame frame) => switch (frame) {
+  HumanAvatarFrame.speakingOpen => 1.0,
+  HumanAvatarFrame.speakingHalf => 0.45,
+  _ => 0.0,
+};
+
+/// A rhythmic mouth animation for actual playback. The service supplies no
+/// phoneme or audio timing data; these poses select original mouth textures.
 ({HumanAvatarFrame current, HumanAvatarFrame previous, double blend}) humanAvatarSpeechPose(double progress) {
   const closed = HumanAvatarFrame.speakingClosed;
   const half = HumanAvatarFrame.speakingHalf;
@@ -283,48 +303,102 @@ HumanAvatarFrame humanAvatarFrame(VoiceAvatarPhase phase, double progress, {requ
   }
   final current = beats[beat].$2;
   final previous = beat == 0 ? closed : beats[beat - 1].$2;
-  final blend = Curves.easeInOut.transform(((elapsed - beats[beat].$1) / 55).clamp(0.0, 1.0).toDouble());
+  final transitionMs = avatarJawAmount(current) > avatarJawAmount(previous) ? 70 : 80;
+  final blend = Curves.easeInOut.transform(((elapsed - beats[beat].$1) / transitionMs).clamp(0.0, 1.0).toDouble());
   return (current: current, previous: previous, blend: blend);
 }
 
 class HumanAvatarPortrait extends StatefulWidget {
-  const HumanAvatarPortrait({super.key, required this.phase, this.imageProvider, this.advancedDepth = true, this.reliefDepth = false});
+  const HumanAvatarPortrait({super.key, required this.phase, this.imageProvider, this.advancedDepth = true, this.reliefDepth = false, this.speechCue});
   final VoiceAvatarPhase phase;
   final ImageProvider<Object> Function(String asset)? imageProvider;
   final bool advancedDepth;
   final bool reliefDepth;
+  final VoicePlaybackCue? speechCue;
 
   @override
   State<HumanAvatarPortrait> createState() => _HumanAvatarPortraitState();
 }
 
-class _HumanAvatarPortraitState extends State<HumanAvatarPortrait> with TickerProviderStateMixin {
+class _HumanAvatarPortraitState extends State<HumanAvatarPortrait> with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _motion = AnimationController(vsync: this, duration: const Duration(seconds: 4))
     ..addListener(_easePointer);
   late final AnimationController _expression = AnimationController(
     vsync: this, duration: const Duration(milliseconds: 180), value: 1,
   );
+  late final Listenable _animation = Listenable.merge([_motion, _expression]);
   final _frames = <HumanAvatarFrame, ImageInfo>{};
   final _subscriptions = <(ImageStream, ImageStreamListener)>[];
   HumanAvatarFrame? _previousFrame;
+  Map<HumanAvatarFrame, double> _outgoingExpression = const {};
+  AvatarFaceMotion _lastFaceMotion = const AvatarFaceMotion();
+  AvatarFaceMotion _outgoingFaceMotion = const AvatarFaceMotion();
+  double _lastIdleBlink = 0;
+  double _outgoingIdleBlink = 0;
   _AvatarPose _previousPose = const _AvatarPose(1, 0, 0, 0, 0);
   Offset _pointer = Offset.zero;
   Offset _pointerTarget = Offset.zero;
+  Duration? _lastMotionElapsed;
+  double _facialElapsed = 0;
+  double _speechElapsed = 0;
+  final _lipSync = AvatarLipSync();
+  final _bodyMotion = AvatarBodyMotion();
+  AvatarBodyPose _errorEntryPose = const AvatarBodyPose();
+  Offset _errorEntryPointer = Offset.zero;
   bool _loadingStarted = false;
-  bool _failed = false;
+  final _failedFrames = <HumanAvatarFrame>{};
   bool _reducedMotion = false;
   bool _reliefFailed = false;
+  final _textureCache = AvatarReliefTextureCache();
+  final _geometryCache = AvatarReliefGeometryCache();
+  double _renderElapsed = 0;
+  bool _tickerEnabled = true;
+  bool _foreground = true;
+  bool _suspended = false;
+  final _suspendedSpeech = Stopwatch();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    if (widget.phase == VoiceAvatarPhase.speaking) {
+      _lipSync.start();
+      final cue = widget.speechCue;
+      if (cue != null) _lipSync.accept(cue, 0);
+    }
+  }
 
   void _fallbackFromRelief() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_reliefFailed) setState(() => _reliefFailed = true);
+      if (mounted && !_reliefFailed) {
+        _textureCache.dispose();
+        _geometryCache.clear();
+        setState(() => _reliefFailed = true);
+      }
     });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final wasReduced = _reducedMotion;
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
     _reducedMotion = MediaQuery.disableAnimationsOf(context);
+    if (wasReduced != _reducedMotion) {
+      _geometryCache.clear();
+      _textureCache.clearTransient();
+    }
+    if (_reducedMotion) {
+      _lipSync.stop();
+    } else if (wasReduced && widget.phase == VoiceAvatarPhase.speaking) {
+      _speechElapsed = 0;
+      _lipSync.start();
+      if (widget.speechCue?.kind == VoicePlaybackCueKind.paused) {
+        _lipSync.accept(const VoicePlaybackCue.paused(), 0);
+      }
+    }
     _syncAnimation();
     if (!_loadingStarted) {
       _loadingStarted = true;
@@ -337,40 +411,145 @@ class _HumanAvatarPortraitState extends State<HumanAvatarPortrait> with TickerPr
     super.didUpdateWidget(oldWidget);
     final phaseChanged = oldWidget.phase != widget.phase;
     if (phaseChanged || oldWidget.advancedDepth != widget.advancedDepth) {
+      _geometryCache.clear();
       final time = _motion.value;
       final blend = Curves.easeInOut.transform(_expression.value);
+      final oldFrame = oldWidget.reliefDepth && oldWidget.advancedDepth
+        ? _reliefFrame(oldWidget.phase) : _frameFor(oldWidget.phase, time, advanced: oldWidget.advancedDepth);
+      _outgoingExpression = avatarExpressionWeights(_outgoingExpression, oldFrame, blend);
+      if (oldFrame == HumanAvatarFrame.idle) _outgoingIdleBlink = _lastIdleBlink;
+      if (!_outgoingExpression.containsKey(HumanAvatarFrame.idle)) _outgoingIdleBlink = 0;
+      // Speech cancellation closes the mouth immediately, while gaze/brow
+      // retain their currently visible values through the phase transition.
+      _outgoingFaceMotion = AvatarFaceMotion(gaze: _lastFaceMotion.gaze, brow: _lastFaceMotion.brow);
+      if (phaseChanged) {
+        if (widget.phase == VoiceAvatarPhase.error) {
+          _errorEntryPose = _bodyMotion.pose;
+          _errorEntryPointer = _pointer;
+        } else if (oldWidget.phase == VoiceAvatarPhase.error) {
+          _bodyMotion.seed(AvatarBodyPose.interpolate(_errorEntryPose, const AvatarBodyPose(), blend));
+          _pointer = Offset.lerp(_errorEntryPointer, Offset.zero, blend)!;
+        }
+        _bodyMotion.changePhase(widget.phase);
+      }
       _previousPose = _AvatarPose.interpolate(_previousPose, _AvatarPose.forPhase(oldWidget.phase, time), blend);
       if (_previousFrame == null || blend >= 0.5) {
         _previousFrame = _frameFor(oldWidget.phase, time, advanced: oldWidget.advancedDepth);
+        if (oldWidget.reliefDepth && oldWidget.advancedDepth) {
+          if (oldWidget.phase == VoiceAvatarPhase.speaking) _previousFrame = HumanAvatarFrame.speakingClosed;
+          if (oldWidget.phase == VoiceAvatarPhase.idle) _previousFrame = HumanAvatarFrame.idle;
+        }
       }
-      if (!_reducedMotion && !_failed && _frames.length == HumanAvatarFrame.values.length) {
-        _expression.forward(from: 0);
+      if (!_reducedMotion && _frames.length == HumanAvatarFrame.values.length) {
+        _expression.duration = Duration(milliseconds: widget.reliefDepth ? 130 : 180);
+        if (_suspended) {
+          _expression.value = 0;
+        } else {
+          _expression.forward(from: 0);
+        }
       }
+      if (phaseChanged && !widget.reliefDepth) _facialElapsed = 0;
       if (phaseChanged && widget.phase == VoiceAvatarPhase.speaking) _motion.value = 0;
       _syncAnimation();
+    }
+    if (phaseChanged) {
+      _speechElapsed = 0;
+      _suspendedSpeech.reset();
+      if (widget.phase == VoiceAvatarPhase.speaking && !_reducedMotion) {
+        _lipSync.start();
+      } else {
+        _lipSync.stop();
+      }
+    }
+    final cue = widget.speechCue;
+    if (!_reducedMotion && widget.phase == VoiceAvatarPhase.speaking && cue != null &&
+        (phaseChanged || !identical(cue, oldWidget.speechCue))) {
+      _advanceSuspendedSpeech();
+      _lipSync.accept(cue, _speechElapsed);
+      if (!_suspended || cue.kind == VoicePlaybackCueKind.paused) _geometryCache.clear();
+    }
+    _updateSuspendedSpeech();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncAnimation();
+  }
+
+  void _advanceSuspendedSpeech() {
+    if (_suspendedSpeech.isRunning) {
+      _speechElapsed += _suspendedSpeech.elapsedMicroseconds / 1000000;
+      _suspendedSpeech.reset();
+    }
+  }
+
+  void _updateSuspendedSpeech() {
+    if (_suspended && !_reducedMotion && widget.phase == VoiceAvatarPhase.speaking) {
+      _suspendedSpeech.start();
+    } else {
+      _suspendedSpeech.stop();
+      _suspendedSpeech.reset();
     }
   }
 
   void _syncAnimation() {
-    if (_failed || _reducedMotion) {
+    final suspended = !_foreground || !_tickerEnabled;
+    if (suspended != _suspended) {
+      _advanceSuspendedSpeech();
+      _suspended = suspended;
+      _geometryCache.clear();
+      _textureCache.clearTransient();
+      _updateSuspendedSpeech();
+    }
+    if (_reducedMotion || _frames.length != HumanAvatarFrame.values.length) {
       _motion.stop();
-      _motion.value = 0;
+      if (_motion.value != 0) _motion.value = 0;
       _expression.stop();
-      _expression.value = 1;
+      if (_expression.value != 1) _expression.value = 1;
       _pointer = Offset.zero;
       _pointerTarget = Offset.zero;
-    } else if (widget.phase == VoiceAvatarPhase.error || _frames.length != HumanAvatarFrame.values.length) {
+      _facialElapsed = 0;
+      _lastMotionElapsed = null;
+      _bodyMotion.reset();
+      _errorEntryPose = const AvatarBodyPose();
+    } else if (_suspended) {
       _motion.stop();
-      _motion.value = 0;
+      _expression.stop();
+      _lastMotionElapsed = null;
+      _pointerTarget = Offset.zero;
+    } else if (widget.phase == VoiceAvatarPhase.error) {
+      _motion.stop();
+      if (_motion.value != 0) _motion.value = 0;
       _pointer = Offset.zero;
       _pointerTarget = Offset.zero;
+      _bodyMotion.seed(const AvatarBodyPose());
     } else if (!_motion.isAnimating) {
       _motion.repeat();
     }
+    if (!_suspended && !_reducedMotion && _frames.length == HumanAvatarFrame.values.length &&
+        _expression.value < 1 && !_expression.isAnimating) {
+      _expression.forward();
+    }
+    _updateSuspendedSpeech();
   }
 
   void _easePointer() {
-    _pointer = Offset.lerp(_pointer, _pointerTarget, 0.12)!;
+    final elapsed = _motion.lastElapsedDuration;
+    final previous = _lastMotionElapsed;
+    if (!_reducedMotion && !_suspended && elapsed != null && previous != null && elapsed > previous) {
+      final delta = (elapsed - previous).inMicroseconds / 1000000;
+      _renderElapsed += delta;
+      final response = 1 - math.exp(-delta.clamp(0.0, 0.1) / 0.13);
+      _pointer = Offset.lerp(_pointer, _pointerTarget, response)!;
+      _facialElapsed += delta.clamp(0.0, 0.1).toDouble();
+      if (widget.phase == VoiceAvatarPhase.speaking) _speechElapsed += delta;
+      if (widget.reliefDepth) {
+        _bodyMotion.advance(seconds: delta, phase: widget.phase, pointer: _pointer,
+          aperture: widget.phase == VoiceAvatarPhase.speaking ? _lipSync.apertureAt(_speechElapsed) : 0);
+      }
+    }
+    _lastMotionElapsed = elapsed;
   }
 
   HumanAvatarFrame _frameFor(VoiceAvatarPhase phase, double time, {required bool advanced}) {
@@ -380,8 +559,14 @@ class _HumanAvatarPortraitState extends State<HumanAvatarPortrait> with TickerPr
     return humanAvatarFrame(phase, time, reducedMotion: _reducedMotion);
   }
 
+  HumanAvatarFrame _reliefFrame(VoiceAvatarPhase phase) => switch (phase) {
+    VoiceAvatarPhase.speaking => HumanAvatarFrame.speakingClosed,
+    VoiceAvatarPhase.idle => HumanAvatarFrame.idle,
+    _ => humanAvatarFrame(phase, 0, reducedMotion: true),
+  };
+
   void _trackPointer(Offset position, Size size) {
-    if (_reducedMotion || widget.phase == VoiceAvatarPhase.error || size.isEmpty) return;
+    if (_reducedMotion || _suspended || widget.phase == VoiceAvatarPhase.error || size.isEmpty) return;
     _pointerTarget = Offset(
       (position.dx / size.width * 2 - 1).clamp(-1.0, 1.0).toDouble(),
       (position.dy / size.height * 2 - 1).clamp(-1.0, 1.0).toDouble(),
@@ -392,34 +577,45 @@ class _HumanAvatarPortraitState extends State<HumanAvatarPortrait> with TickerPr
   // handles until disposal so a frame transition never waits on decoding.
   void _precacheFrames(ImageConfiguration configuration) {
     for (final frame in HumanAvatarFrame.values) {
-      if (_failed) break;
       try {
-        final provider = widget.imageProvider?.call(frame.asset) ?? ResizeImage(AssetImage(frame.asset), width: 900);
+        final provider = widget.imageProvider?.call(frame.asset) ?? AssetImage(frame.asset);
         final stream = provider.resolve(configuration);
         final listener = ImageStreamListener((info, synchronousCall) {
-          if (!mounted || _failed) { info.dispose(); return; }
-          _frames.remove(frame)?.dispose();
+          if (!mounted) { info.dispose(); return; }
+          final wasComplete = _frames.length == HumanAvatarFrame.values.length;
+          final old = _frames.remove(frame);
+          if (old != null) {
+            _textureCache.release(old.image);
+            old.dispose();
+          }
           _frames[frame] = info;
-          if (_frames.length == HumanAvatarFrame.values.length) {
+          _failedFrames.remove(frame);
+          if (widget.reliefDepth && !_reducedMotion && info.image.width == 1199 && info.image.height == 1312) {
+            AvatarReliefGeometry.prepareCalibration(AvatarPortraitCalibration.byAsset[frame.asset]!);
+          }
+          if (!wasComplete && _frames.length == HumanAvatarFrame.values.length) {
+            if (widget.reliefDepth && !_reducedMotion) {
+              AvatarFacialPatch.get(AvatarFacialRegion.eyes, AvatarPortraitCalibration.idle, AvatarPortraitCalibration.blinking);
+              AvatarFacialPatch.get(AvatarFacialRegion.mouth, AvatarPortraitCalibration.speakingClosed, AvatarPortraitCalibration.speakingHalf);
+              AvatarFacialPatch.get(AvatarFacialRegion.mouth, AvatarPortraitCalibration.speakingClosed, AvatarPortraitCalibration.speakingOpen);
+            }
             _motion.value = 0;
             _syncAnimation();
-            setState(() {});
           }
-        }, onError: (error, stackTrace) => _failPrecache());
+          setState(() {});
+        }, onError: (error, stackTrace) => _failPrecache(frame));
         _subscriptions.add((stream, listener));
         stream.addListener(listener);
       } catch (_) {
-        _failPrecache();
+        _failPrecache(frame);
       }
     }
   }
 
-  void _failPrecache() {
-    if (mounted && !_failed) {
-      setState(() => _failed = true);
-      _motion.stop();
-      _expression.stop();
-      _releaseFrames();
+  void _failPrecache(HumanAvatarFrame frame) {
+    if (mounted && !_frames.containsKey(frame)) {
+      setState(() => _failedFrames.add(frame));
+      _syncAnimation();
     }
   }
 
@@ -432,56 +628,153 @@ class _HumanAvatarPortraitState extends State<HumanAvatarPortrait> with TickerPr
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _suspendedSpeech.stop();
     _motion.dispose();
     _expression.dispose();
+    _textureCache.dispose();
+    _geometryCache.clear();
     _releaseFrames();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_failed || _frames.length != HumanAvatarFrame.values.length) {
-      return VoiceRobotMascot(phase: widget.phase);
+    if (_frames.length != HumanAvatarFrame.values.length) {
+      if (_frames.isEmpty) {
+        return Center(child: Semantics(liveRegion: true, child: Text(
+          _failedFrames.length == HumanAvatarFrame.values.length ? 'Portrait indisponible.' : 'Chargement du portrait…',
+          textAlign: TextAlign.center,
+        )));
+      }
+      final requested = humanAvatarFrame(widget.phase, 0, reducedMotion: true);
+      final available = _frames.containsKey(requested) ? requested :
+          _frames.containsKey(HumanAvatarFrame.idle) ? HumanAvatarFrame.idle : _frames.keys.first;
+      return RawImage(key: const ValueKey('human-avatar-frame'), debugImageLabel: available.asset,
+        image: _frames[available]!.image, fit: BoxFit.contain, alignment: Alignment.bottomCenter, filterQuality: FilterQuality.medium);
     }
     final colors = Theme.of(context).colorScheme;
     final accent = widget.phase == VoiceAvatarPhase.error ? colors.error : colors.primary;
     final reference = _frames[HumanAvatarFrame.idle]!.image;
     final relief = widget.advancedDepth && widget.reliefDepth && !_reducedMotion && !_reliefFailed &&
+        reference.width == 1199 && reference.height == 1312 &&
         _frames.values.every((info) => info.image.width == reference.width && info.image.height == reference.height);
     return ExcludeSemantics(child: RepaintBoundary(child: LayoutBuilder(builder: (context, constraints) {
+      final pixelRatio = MediaQuery.devicePixelRatioOf(context);
       return MouseRegion(
         onHover: _reducedMotion ? null : (event) => _trackPointer(event.localPosition, constraints.biggest),
         onExit: (_) => _pointerTarget = Offset.zero,
         child: ClipRect(
           key: const ValueKey('human-avatar-viewport'),
-          child: AnimatedBuilder(animation: Listenable.merge([_motion, _expression]), builder: (context, _) {
+          child: AnimatedBuilder(animation: _animation, builder: (context, _) {
+            final meshInterval = AvatarReliefGeometryCache.intervalFor(constraints.biggest, pixelRatio,
+              speaking: widget.phase == VoiceAvatarPhase.speaking,
+              interacting: (_pointerTarget - _pointer).distanceSquared > 0.0004);
             final progress = _reducedMotion ? 0.0 : _motion.value;
             final advanced = widget.advancedDepth;
-            final frame = _frameFor(widget.phase, progress, advanced: advanced);
+            var frame = relief ? _reliefFrame(widget.phase) : _frameFor(widget.phase, progress, advanced: advanced);
             final blend = _reducedMotion ? 1.0 : Curves.easeInOut.transform(_expression.value);
-            final pose = _AvatarPose.interpolate(
+            final body = !widget.reliefDepth ? null : _reducedMotion ? const AvatarBodyPose() :
+                widget.phase == VoiceAvatarPhase.error ? AvatarBodyPose.interpolate(_errorEntryPose, const AvatarBodyPose(), blend) : _bodyMotion.pose;
+            final pose = body != null ? _AvatarPose.fromBody(body, regional: relief) : _AvatarPose.interpolate(
               _previousPose,
               _AvatarPose.forPhase(widget.phase, progress), blend,
             );
-            final pointer = _reducedMotion ? Offset.zero : _pointer;
-            final transform = _reducedMotion ? Matrix4.identity() : pose.matrix(pointer, advanced: advanced);
+            final pointer = _reducedMotion ? Offset.zero : relief && widget.phase == VoiceAvatarPhase.error
+              ? Offset.lerp(_errorEntryPointer, Offset.zero, blend)! : _pointer;
+            // Studio lights move much less than the portrait. Quantize only
+            // their inputs to avoid repainting for imperceptible changes.
+            double lightingStep(double value) => (value * 64).round() / 64;
+            final backdropPointer = relief ? Offset(lightingStep(pointer.dx), lightingStep(pointer.dy)) : pointer;
+            final breath = body?.breath ?? math.sin(progress * math.pi * 2);
+            final transform = _reducedMotion ? Matrix4.identity() : pose.matrix(pointer, advanced: advanced, regional: relief);
             var outgoing = _previousFrame;
             var opacity = blend;
-            if (advanced && !_reducedMotion && blend == 1 && widget.phase == VoiceAvatarPhase.speaking) {
-              final speech = humanAvatarSpeechPose(progress);
-              outgoing = speech.previous;
-              opacity = speech.blend;
+            final facialLayers = <AvatarFacialLayer>[];
+            final ambientGaze = Offset(math.sin(_facialElapsed * 0.63) * 0.12,
+              math.sin(_facialElapsed * 0.41) * 0.07);
+            var faceMotion = widget.phase == VoiceAvatarPhase.error ? const AvatarFaceMotion() :
+              AvatarFaceMotion(gaze: pointer * 0.35 + ambientGaze,
+                brow: 0.06 + 0.04 * math.sin(_facialElapsed * 0.8));
+            final speechPose = !_reducedMotion && !_suspended && widget.phase == VoiceAvatarPhase.speaking ? _lipSync.poseAt(_speechElapsed) : AvatarSpeechPose.rest;
+            final aperture = speechPose.aperture;
+            void addFacialLayer(HumanAvatarFrame base, HumanAvatarFrame source, AvatarFacialRegion region, double weight) {
+              if (weight <= 0 || base == source) return;
+              facialLayers.add(AvatarFacialLayer(image: _frames[source]!.image,
+                patch: AvatarFacialPatch.get(region, AvatarPortraitCalibration.byAsset[base.asset]!, AvatarPortraitCalibration.byAsset[source.asset]!),
+                opacity: weight));
             }
-            final geometry = relief ? AvatarReliefGeometry(
-              pointer: pointer, breath: math.sin(progress * math.pi * 2),
-            ) : null;
+            if (advanced && !_reducedMotion && (relief || blend == 1) && widget.phase == VoiceAvatarPhase.speaking) {
+              if (widget.reliefDepth) {
+                final weights = avatarMouthWeights(aperture);
+                frame = HumanAvatarFrame.speakingClosed;
+                if (relief) {
+                  addFacialLayer(frame, HumanAvatarFrame.speakingHalf, AvatarFacialRegion.mouth, weights.half);
+                  addFacialLayer(frame, HumanAvatarFrame.speakingOpen, AvatarFacialRegion.mouth, weights.open);
+                  faceMotion = AvatarFaceMotion(gaze: faceMotion.gaze, brow: faceMotion.brow + aperture * 0.15 + speechPose.emphasis * 0.12,
+                    jaw: aperture, lipRounding: speechPose.rounding);
+                } else {
+                  frame = aperture >= 0.75 ? HumanAvatarFrame.speakingOpen : aperture >= 0.25 ? HumanAvatarFrame.speakingHalf : HumanAvatarFrame.speakingClosed;
+                }
+                if (blend == 1) {
+                  outgoing = null;
+                  opacity = 1;
+                }
+              } else {
+                final speech = humanAvatarSpeechPose(progress);
+                outgoing = speech.previous;
+                opacity = speech.blend;
+              }
+            }
+            if (advanced && !_reducedMotion && (relief || blend == 1) && widget.phase == VoiceAvatarPhase.idle) {
+              final blink = avatarIdleBlinkAmount(_facialElapsed);
+              frame = HumanAvatarFrame.idle;
+              if (blend == 1) {
+                outgoing = null;
+                opacity = 1;
+              }
+              if (relief) {
+                _lastIdleBlink = _outgoingIdleBlink * (1 - blend) + blink * blend;
+                addFacialLayer(frame, HumanAvatarFrame.blinking, AvatarFacialRegion.eyes, _lastIdleBlink);
+                faceMotion = AvatarFaceMotion(
+                  gaze: (pointer * 0.45 + Offset(math.sin(_facialElapsed * 0.63) * 0.25, math.sin(_facialElapsed * 0.41) * 0.12)) * (1 - blink),
+                  brow: (0.12 + 0.12 * math.sin(_facialElapsed * 0.8)) * (1 - blink),
+                );
+              } else if (blink > 0.5) {
+                frame = HumanAvatarFrame.blinking;
+              }
+            }
+            if (widget.reliefDepth && blend < 1) {
+              if (widget.phase == VoiceAvatarPhase.speaking) frame = HumanAvatarFrame.speakingClosed;
+              if (widget.phase == VoiceAvatarPhase.idle) frame = HumanAvatarFrame.idle;
+            }
+            if (relief) {
+              faceMotion = AvatarFaceMotion.interpolate(_outgoingFaceMotion, faceMotion, blend);
+              _lastFaceMotion = faceMotion;
+            }
+            final expressionMix = relief && blend < 1
+              ? avatarExpressionWeights(_outgoingExpression, frame, blend) : const <HumanAvatarFrame, double>{};
+            final expressionLayers = [for (final entry in expressionMix.entries)
+              AvatarExpressionLayer(_frames[entry.key]!.image, AvatarPortraitCalibration.byAsset[entry.key.asset]!, entry.value,
+                facialLayers: entry.key == HumanAvatarFrame.idle && entry.key != frame && _outgoingIdleBlink > 0 ? [
+                  AvatarFacialLayer(image: _frames[HumanAvatarFrame.blinking]!.image,
+                    patch: AvatarFacialPatch.get(AvatarFacialRegion.eyes, AvatarPortraitCalibration.idle, AvatarPortraitCalibration.blinking),
+                    opacity: _outgoingIdleBlink),
+                ] : const [])];
+            final geometry = relief ? _geometryCache.resolveInterpolated(
+              (frame, outgoing, opacity, widget.phase, meshInterval), _renderElapsed,
+              blend < 1 ? 0 : meshInterval, () => AvatarReliefGeometry(
+              pointer: pointer, breath: body?.breath ?? 0,
+              headMotion: Offset(pose.yaw * 18, pose.pitch * 18),
+              faceMotion: faceMotion,
+              bodyPose: body,
+              calibration: AvatarPortraitCalibration.byAsset[frame.asset]!,
+              previousCalibration: outgoing != null && outgoing != frame && opacity < 1 ? AvatarPortraitCalibration.byAsset[outgoing.asset] : null,
+              blend: opacity,
+              expressionWeights: {for (final layer in expressionLayers) layer.calibration: layer.weight},
+            )) : null;
             Widget portrait(HumanAvatarFrame selected, Key key) {
               final image = _frames[selected]!.image;
-              if (geometry != null) {
-                return CustomPaint(key: key, painter: AvatarReliefPainter(
-                  image: image, geometry: geometry, onFailure: _fallbackFromRelief,
-                ));
-              }
               return RawImage(
                 key: key, debugImageLabel: selected.asset, image: image,
                 fit: BoxFit.contain, alignment: Alignment.bottomCenter, filterQuality: FilterQuality.medium,
@@ -491,13 +784,24 @@ class _HumanAvatarPortraitState extends State<HumanAvatarPortrait> with TickerPr
               if (advanced) Transform.translate(
                 key: const ValueKey('avatar-far-depth'),
                 offset: pointer * -5,
-                child: CustomPaint(painter: _AvatarDepthPainter(accent, progress, _reducedMotion)),
+                child: RepaintBoundary(child: CustomPaint(painter: AvatarDepthBackdropPainter(
+                  accent: colors.primary, dark: colors.brightness == Brightness.dark, pointer: backdropPointer,
+                  breath: relief ? lightingStep(breath) : breath, reducedMotion: _reducedMotion,
+                ))),
               ),
-              CustomPaint(painter: _AvatarHaloPainter(widget.phase, progress, accent, pointer, _reducedMotion)),
               Padding(padding: const EdgeInsets.all(6), child: Transform(
                 key: const ValueKey('human-avatar-depth'),
                 transform: transform, alignment: Alignment.bottomCenter,
-                child: Stack(fit: StackFit.expand, children: [
+                child: geometry != null ? SizedBox.expand(child: RepaintBoundary(child: CustomPaint(
+                  key: const ValueKey('human-avatar-frame'), painter: AvatarReliefPainter(
+                    image: _frames[frame]!.image, geometry: geometry, onFailure: _fallbackFromRelief,
+                    previousImage: outgoing != null && outgoing != frame && opacity < 1 ? _frames[outgoing]!.image : null,
+                    blend: opacity,
+                    facialLayers: facialLayers,
+                    expressionLayers: expressionLayers,
+                    textureCache: _textureCache,
+                  ),
+                ))) : Stack(fit: StackFit.expand, children: [
                   if (outgoing != null && opacity < 1 && outgoing != frame)
                     Opacity(opacity: 1 - opacity, child: portrait(outgoing, const ValueKey('human-avatar-previous-frame'))),
                   Opacity(opacity: outgoing == null || outgoing == frame ? 1 : opacity,
@@ -507,7 +811,7 @@ class _HumanAvatarPortraitState extends State<HumanAvatarPortrait> with TickerPr
               IgnorePointer(child: Transform.translate(
                 key: const ValueKey('avatar-near-depth'),
                 offset: advanced ? pointer * 7 : Offset.zero,
-                child: CustomPaint(painter: _AvatarActivityPainter(widget.phase, progress, accent, _reducedMotion)),
+                child: RepaintBoundary(child: CustomPaint(painter: _AvatarActivityPainter(widget.phase, progress, accent, _reducedMotion, aperture))),
               )),
             ]);
           }),
@@ -521,14 +825,22 @@ class _AvatarPose {
   const _AvatarPose(this.scale, this.pitch, this.yaw, this.roll, this.lift);
   final double scale, pitch, yaw, roll, lift;
 
+  factory _AvatarPose.fromBody(AvatarBodyPose body, {required bool regional}) => _AvatarPose(
+    1 + body.breath * 0.002,
+    regional ? body.torso.dy * 0.012 : body.head.dy * 0.022,
+    regional ? body.torso.dx * 0.015 : body.head.dx * 0.025,
+    regional ? body.torso.dx * 0.009 : body.roll * 0.014,
+    body.torso.dy * 3,
+  );
+
   factory _AvatarPose.forPhase(VoiceAvatarPhase phase, double time) {
     final breath = math.sin(time * math.pi * 2);
     final sway = math.sin(time * math.pi * 2 + math.pi / 3);
     return switch (phase) {
-      VoiceAvatarPhase.idle => _AvatarPose(1 + breath * 0.009, breath * 0.012, sway * 0.018, sway * 0.009, -breath * 1.5),
-      VoiceAvatarPhase.listening => _AvatarPose(1.008 + breath * 0.005, -0.018, sway * 0.012, -0.016 + breath * 0.004, -1.5),
-      VoiceAvatarPhase.thinking => _AvatarPose(1 + breath * 0.004, 0.018, -0.025 + sway * 0.008, 0.016, 0),
-      VoiceAvatarPhase.speaking => _AvatarPose(1 + breath * 0.005, breath * 0.008, sway * 0.012, sway * 0.006, -breath),
+      VoiceAvatarPhase.idle => _AvatarPose(1 + breath * 0.004, breath * 0.009, sway * 0.014, sway * 0.006, -breath * 0.8),
+      VoiceAvatarPhase.listening => _AvatarPose(1.004 + breath * 0.003, -0.014, sway * 0.009, -0.012 + breath * 0.003, -1),
+      VoiceAvatarPhase.thinking => _AvatarPose(1 + breath * 0.003, 0.014, -0.018 + sway * 0.006, 0.012, 0),
+      VoiceAvatarPhase.speaking => _AvatarPose(1 + breath * 0.003, breath * 0.007, sway * 0.009, sway * 0.004, -breath * 0.6),
       VoiceAvatarPhase.error => const _AvatarPose(1, 0, 0, 0, 0),
     };
   }
@@ -538,88 +850,23 @@ class _AvatarPose {
     return _AvatarPose(mix(from.scale, to.scale), mix(from.pitch, to.pitch), mix(from.yaw, to.yaw), mix(from.roll, to.roll), mix(from.lift, to.lift));
   }
 
-  Matrix4 matrix(Offset pointer, {required bool advanced}) => Matrix4.identity()
-    ..setEntry(3, 2, 0.001)
+  Matrix4 matrix(Offset pointer, {required bool advanced, bool regional = false}) => Matrix4.identity()
+    ..setEntry(3, 2, 0.00075)
     ..setEntry(0, 3, pointer.dx * 3)
     ..setEntry(1, 3, lift + pointer.dy * 2)
-    ..rotateX(pitch - pointer.dy * (advanced ? 0.045 : 0.035))
-    ..rotateY(yaw + pointer.dx * (advanced ? 0.062 : 0.045))
+    ..rotateX(pitch - pointer.dy * (regional ? 0.014 : advanced ? 0.032 : 0.025))
+    ..rotateY(yaw + pointer.dx * (regional ? 0.020 : advanced ? 0.045 : 0.035))
     ..rotateZ(roll)
     ..multiply(Matrix4.diagonal3Values(scale, scale, 1));
 }
 
-class _AvatarDepthPainter extends CustomPainter {
-  const _AvatarDepthPainter(this.color, this.time, this.reducedMotion);
-  final Color color;
-  final double time;
-  final bool reducedMotion;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final radius = math.min(size.width, size.height) * 0.45;
-    if (radius <= 0) return;
-    final drift = reducedMotion ? 0.0 : math.sin(time * math.pi * 2) * 0.025;
-    final center = Offset(size.width * 0.5, size.height * (0.45 + drift));
-    final atmosphere = Rect.fromCircle(center: center, radius: radius * 1.55);
-    canvas.drawCircle(center, radius * 1.55, Paint()..shader = RadialGradient(
-      colors: [color.withValues(alpha: 0.16), color.withValues(alpha: 0.07), color.withValues(alpha: 0)],
-      stops: const [0.0, 0.55, 1.0],
-    ).createShader(atmosphere));
-    final floor = Rect.fromCenter(center: Offset(size.width / 2, size.height * 0.92), width: radius * 2, height: radius * 0.34);
-    canvas.drawOval(floor, Paint()..shader = RadialGradient(
-      colors: [color.withValues(alpha: 0.28), color.withValues(alpha: 0)],
-    ).createShader(floor));
-    final orbit = Rect.fromCenter(center: center, width: radius * 2.4, height: radius * 1.75);
-    canvas.drawArc(orbit, math.pi * 1.05, math.pi * 0.9, false, Paint()
-      ..color = color.withValues(alpha: 0.13)..style = PaintingStyle.stroke..strokeWidth = 1);
-  }
-
-  @override
-  bool shouldRepaint(covariant _AvatarDepthPainter oldDelegate) => oldDelegate.color != color || oldDelegate.time != time || oldDelegate.reducedMotion != reducedMotion;
-}
-
-class _AvatarHaloPainter extends CustomPainter {
-  const _AvatarHaloPainter(this.phase, this.time, this.color, this.pointer, this.reducedMotion);
-  final VoiceAvatarPhase phase;
-  final double time;
-  final Color color;
-  final Offset pointer;
-  final bool reducedMotion;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final radius = math.min(size.width, size.height) * 0.42;
-    if (radius <= 0) return;
-    final center = Offset(size.width / 2, size.height * 0.47);
-    final pulse = reducedMotion || phase == VoiceAvatarPhase.error ? 0.0 : math.sin(time * math.pi * 2);
-    final intensity = switch (phase) {
-      VoiceAvatarPhase.idle => 0.28,
-      VoiceAvatarPhase.listening => 0.43,
-      VoiceAvatarPhase.thinking => 0.34,
-      VoiceAvatarPhase.speaking => 0.40,
-      VoiceAvatarPhase.error => 0.20,
-    };
-    final light = center + Offset(pointer.dx * radius * 0.14 + pulse * radius * 0.06, pointer.dy * radius * 0.10 - radius * 0.12);
-    final glow = Rect.fromCircle(center: light, radius: radius * 1.2);
-    canvas.drawCircle(light, radius * 1.2, Paint()..shader = RadialGradient(colors: [color.withValues(alpha: intensity + pulse * 0.04), color.withValues(alpha: 0.10), color.withValues(alpha: 0.0)]).createShader(glow));
-    final rim = Rect.fromCircle(center: center, radius: radius);
-    for (var i = 0; i < 2; i++) {
-      canvas.drawCircle(center, radius * (0.93 + i * 0.09), Paint()
-        ..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [color.withValues(alpha: 0.32 + pulse * 0.05), color.withValues(alpha: 0.06)]).createShader(rim)
-        ..style = PaintingStyle.stroke..strokeWidth = i == 0 ? 1.5 : 1.0);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _AvatarHaloPainter oldDelegate) => oldDelegate.phase != phase || oldDelegate.time != time || oldDelegate.color != color || oldDelegate.pointer != pointer || oldDelegate.reducedMotion != reducedMotion;
-}
-
 class _AvatarActivityPainter extends CustomPainter {
-  const _AvatarActivityPainter(this.phase, this.time, this.color, this.reducedMotion);
+  const _AvatarActivityPainter(this.phase, this.time, this.color, this.reducedMotion, this.aperture);
   final VoiceAvatarPhase phase;
   final double time;
   final Color color;
   final bool reducedMotion;
+  final double aperture;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -628,14 +875,14 @@ class _AvatarActivityPainter extends CustomPainter {
     final center = Offset(size.width / 2, size.height * 0.47);
     if (phase == VoiceAvatarPhase.listening || phase == VoiceAvatarPhase.speaking) {
       final speaking = phase == VoiceAvatarPhase.speaking;
-      final line = Paint()..color = color.withValues(alpha: 0.85)..strokeCap = StrokeCap.round..strokeWidth = math.max(1.5, radius * 0.025);
+      final line = Paint()..color = color.withValues(alpha: 0.68)..strokeCap = StrokeCap.round..strokeWidth = math.max(1.5, radius * 0.025);
       for (final side in [-1.0, 1.0]) {
         for (var bar = 0; bar < 5; bar++) {
           final x = center.dx + side * radius * (0.85 + bar * 0.07);
           final envelope = 1 - (bar - 2).abs() * 0.18;
           final wave = reducedMotion ? 0.5 : (1 + math.sin(time * (speaking ? 12 : 8) * math.pi + bar * 0.9)) / 2;
           // Activity indicator only; the speech service does not expose audio amplitudes.
-          final height = radius * envelope * (0.06 + (speaking ? 0.28 : 0.20) * wave);
+          final height = radius * envelope * (0.06 + (speaking ? 0.28 * aperture : 0.20) * wave);
           canvas.drawLine(Offset(x, center.dy - height / 2), Offset(x, center.dy + height / 2), line);
         }
       }
@@ -649,115 +896,10 @@ class _AvatarActivityPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _AvatarActivityPainter oldDelegate) => oldDelegate.phase != phase || oldDelegate.time != time || oldDelegate.color != color || oldDelegate.reducedMotion != reducedMotion;
-}
-
-class VoiceRobotMascot extends StatefulWidget {
-  const VoiceRobotMascot({super.key, required this.phase});
-  final VoiceAvatarPhase phase;
-
-  @override
-  State<VoiceRobotMascot> createState() => _VoiceRobotMascotState();
-}
-
-class _VoiceRobotMascotState extends State<VoiceRobotMascot> with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(seconds: 4));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _pulse.stop();
-      _pulse.value = 0;
-    } else if (!_pulse.isAnimating) {
-      _pulse.repeat();
-    }
+  bool shouldRepaint(covariant _AvatarActivityPainter oldDelegate) {
+    if (oldDelegate.phase != phase) return true;
+    if (phase == VoiceAvatarPhase.idle || phase == VoiceAvatarPhase.error) return false;
+    return oldDelegate.color != color || oldDelegate.reducedMotion != reducedMotion ||
+      (oldDelegate.aperture != aperture || (!reducedMotion && oldDelegate.time != time));
   }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    return ExcludeSemantics(child: RepaintBoundary(child: AnimatedBuilder(animation: _pulse, builder: (context, _) => CustomPaint(
-      painter: _RobotPainter(widget.phase, reduced ? 0 : _pulse.value, reduced),
-      child: const SizedBox.expand(),
-    ))));
-  }
-}
-
-class _RobotPainter extends CustomPainter {
-  const _RobotPainter(this.phase, this.time, this.reduced);
-  final VoiceAvatarPhase phase;
-  final double time;
-  final bool reduced;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = math.min(size.width, size.height) / 200;
-    canvas.save();
-    canvas.translate((size.width - 200 * scale) / 2, (size.height - 200 * scale) / 2);
-    canvas.scale(scale);
-    final breath = reduced ? 0.0 : math.sin(time * math.pi * 2) * 2.4;
-    final blink = !reduced && time > 0.82 && time < 0.91;
-    const emerald = Color(0xFF087344);
-    const mint = Color(0xFF8CF0B7);
-    const dark = Color(0xFF06382A);
-    final accent = phase == VoiceAvatarPhase.error ? const Color(0xFFFFB7AD) : mint;
-    Paint fill(Color color) => Paint()..color = color;
-    void rounded(Rect rect, double radius, Paint paint) => canvas.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)), paint);
-    canvas.drawOval(const Rect.fromLTWH(43, 181, 114, 12), fill(dark.withValues(alpha: 0.20)));
-    canvas.translate(0, breath);
-    final body = const Rect.fromLTWH(57, 115, 86, 57);
-    rounded(const Rect.fromLTWH(39, 120, 22, 40), 11, fill(emerald));
-    rounded(const Rect.fromLTWH(139, 120, 22, 40), 11, fill(emerald));
-    rounded(const Rect.fromLTWH(70, 162, 25, 18), 8, fill(dark));
-    rounded(const Rect.fromLTWH(105, 162, 25, 18), 8, fill(dark));
-    rounded(body, 22, Paint()..shader = const LinearGradient(colors: [Color(0xFF1FA56B), emerald, dark], begin: Alignment.topLeft, end: Alignment.bottomRight).createShader(body));
-    rounded(const Rect.fromLTWH(79, 133, 42, 24), 9, fill(const Color(0xFFF3FFF8)));
-    for (var i = 0; i < 3; i++) {
-      rounded(Rect.fromLTWH(87.0 + i * 9.0, 140, 5, 10), 2, fill(emerald));
-    }
-    canvas.drawLine(const Offset(100, 21), const Offset(100, 34), Paint()..color = emerald..strokeWidth = 5..strokeCap = StrokeCap.round);
-    canvas.drawCircle(const Offset(100, 17), 7, fill(emerald));
-    canvas.drawCircle(const Offset(100, 17), 3, fill(accent));
-    rounded(const Rect.fromLTWH(27, 62, 24, 40), 11, fill(emerald));
-    rounded(const Rect.fromLTWH(149, 62, 24, 40), 11, fill(emerald));
-    final shell = const Rect.fromLTWH(40, 31, 120, 94);
-    rounded(shell, 32, Paint()..shader = const LinearGradient(colors: [Colors.white, Color(0xFFD6F3E3)], begin: Alignment.topLeft, end: Alignment.bottomRight).createShader(shell));
-    rounded(shell, 32, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = emerald);
-    final visor = const Rect.fromLTWH(50, 47, 100, 62);
-    rounded(visor, 23, Paint()..shader = const LinearGradient(colors: [Color(0xFF125C46), dark], begin: Alignment.topLeft, end: Alignment.bottomRight).createShader(visor));
-    final glance = phase == VoiceAvatarPhase.thinking && !reduced ? math.sin(time * 2 * math.pi) * 4 : 0.0;
-    final eyeHeight = blink ? 3.0 : phase == VoiceAvatarPhase.listening ? 19.0 : 15.0;
-    for (final x in [76.0, 124.0]) {
-      rounded(Rect.fromCenter(center: Offset(x + glance, 72), width: 13, height: eyeHeight), 7, fill(accent));
-      if (!blink) canvas.drawCircle(Offset(x + glance - 2, 68), 2.4, fill(Colors.white));
-    }
-    if (phase == VoiceAvatarPhase.speaking) {
-      final mouthHeight = reduced ? 9.0 : 5.0 + (1.0 + math.sin(time * math.pi * 2 * 5)) * 6.0;
-      rounded(Rect.fromCenter(center: const Offset(100, 92), width: 23, height: mouthHeight), 10, fill(mint));
-    } else if (phase == VoiceAvatarPhase.thinking) {
-      for (var i = 0; i < 3; i++) {
-        canvas.drawCircle(Offset(92.0 + i * 8.0, 94), 2.5, fill(mint.withValues(alpha: reduced || (time * 6).floor() % 3 == i ? 1 : 0.42)));
-      }
-    } else {
-      final smile = Path()..moveTo(90, phase == VoiceAvatarPhase.error ? 96 : 89)..quadraticBezierTo(100, phase == VoiceAvatarPhase.error ? 85 : 101, 110, phase == VoiceAvatarPhase.error ? 96 : 89);
-      canvas.drawPath(smile, Paint()..color = accent..style = PaintingStyle.stroke..strokeWidth = 3..strokeCap = StrokeCap.round);
-    }
-    if (phase == VoiceAvatarPhase.listening) {
-      final pulse = reduced ? 0.7 : 0.5 + 0.4 * math.sin(time * math.pi * 4);
-      final ring = Paint()..color = emerald.withValues(alpha: pulse)..style = PaintingStyle.stroke..strokeWidth = 3..strokeCap = StrokeCap.round;
-      canvas.drawArc(const Rect.fromLTWH(14, 50, 44, 62), math.pi * 0.65, math.pi * 0.7, false, ring);
-      canvas.drawArc(const Rect.fromLTWH(142, 50, 44, 62), -math.pi * 0.35, math.pi * 0.7, false, ring);
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _RobotPainter oldDelegate) => oldDelegate.phase != phase || oldDelegate.time != time || oldDelegate.reduced != reduced;
 }

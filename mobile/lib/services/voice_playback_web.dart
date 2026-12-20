@@ -13,7 +13,7 @@ class _BrowserSpeechOutput implements FrenchSpeechOutput {
   web.SpeechSynthesisUtterance? _utterance;
 
   @override
-  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted}) async {
+  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted, ValueChanged<VoicePlaybackCue>? onCue}) async {
     if (_active != null) return VoicePlaybackResult.cancelled;
     final playback = Completer<VoicePlaybackResult>();
     _active = playback;
@@ -43,11 +43,46 @@ class _BrowserSpeechOutput implements FrenchSpeechOutput {
         ..lang = voice.lang
         ..voice = voice;
       _utterance = utterance;
+      var started = false;
+      var paused = false;
+      var lastBoundary = -1;
+      bool active() => identical(_active, playback) && !playback.isCompleted && started;
       utterance.onstart = ((web.Event _) {
         if (!identical(_active, playback) || playback.isCompleted) return;
         deadline?.cancel();
         deadline = Timer(const Duration(minutes: 3), () => finish(VoicePlaybackResult.timedOut));
+        started = true;
         onStarted?.call();
+        if (onCue != null) {
+          try { onCue(speechPlanCue(text)); } catch (_) { /* Optional animation hint. */ }
+        }
+      }).toJS;
+      utterance.onboundary = ((web.SpeechSynthesisEvent event) {
+        if (!active() || paused || onCue == null) return;
+        try {
+          if (event.name != 'word' && event.name.isNotEmpty) return;
+          final start = event.charIndex;
+          if (start <= lastBoundary) return;
+          // Some browser engines omit charLength; the word can be inferred
+          // from the supplied UTF-16 index without exposing its contents.
+          int? length;
+          try { length = event.charLength; } catch (_) { /* Optional on some engines. */ }
+          final cue = wordBoundaryCue(text, start, end: length != null && length > 0 ? start + length : null);
+          if (cue != null) {
+            lastBoundary = start;
+            onCue(cue);
+          }
+        } catch (_) { /* Optional animation timing must never interrupt playback. */ }
+      }).toJS;
+      utterance.onpause = ((web.Event _) {
+        if (!active()) return;
+        paused = true;
+        onCue?.call(const VoicePlaybackCue.paused());
+      }).toJS;
+      utterance.onresume = ((web.Event _) {
+        if (!active()) return;
+        paused = false;
+        onCue?.call(const VoicePlaybackCue.resumed());
       }).toJS;
       utterance.onend = ((web.Event _) => finish(VoicePlaybackResult.completed)).toJS;
       utterance.onerror = ((web.SpeechSynthesisErrorEvent event) {
@@ -80,6 +115,9 @@ class _BrowserSpeechOutput implements FrenchSpeechOutput {
       utterance.onstart = null;
       utterance.onend = null;
       utterance.onerror = null;
+      utterance.onboundary = null;
+      utterance.onpause = null;
+      utterance.onresume = null;
     }
     _utterance = null;
   }

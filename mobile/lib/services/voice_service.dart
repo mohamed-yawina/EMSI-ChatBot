@@ -16,7 +16,7 @@ abstract class ChatVoiceService {
     VoidCallback? onStarted,
   });
   Future<void> cancel();
-  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted});
+  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted, ValueChanged<VoicePlaybackCue>? onCue});
   Future<void> stopSpeaking();
 }
 
@@ -107,9 +107,9 @@ class PlatformChatVoiceService implements ChatVoiceService {
   }
 
   @override
-  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted}) async {
+  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted, ValueChanged<VoicePlaybackCue>? onCue}) async {
     if (!supported) return VoicePlaybackResult.unavailable;
-    return _output.speak(text, onStarted: onStarted);
+    return _output.speak(text, onStarted: onStarted, onCue: onCue);
   }
 
   @override
