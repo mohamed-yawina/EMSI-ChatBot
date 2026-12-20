@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:emsi_chatbot/main.dart';
 import 'package:emsi_chatbot/services/voice_service.dart';
+import 'package:emsi_chatbot/services/image_selection_service.dart';
+import 'package:emsi_chatbot/screens/voice_avatar_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -18,6 +20,9 @@ class FakeVoice implements ChatVoiceService {
   ValueChanged<String>? error;
   VoidCallback? done;
   int cancels = 0;
+  int listenCalls = 0;
+  bool recording = false;
+  bool overlapped = false;
   final spoken = <String>[];
   Completer<void>? playback;
   @override
@@ -25,21 +30,29 @@ class FakeVoice implements ChatVoiceService {
     required ValueChanged<String> onText,
     required VoidCallback onDone,
     required ValueChanged<String> onError,
+    VoidCallback? onStarted,
   }) async {
+    listenCalls++;
+    if (playback != null && !playback!.isCompleted) overlapped = true;
+    recording = true;
     emit = onText;
-    done = onDone;
+    done = () { recording = false; onDone(); };
     error = onError;
+    onStarted?.call();
   }
 
   @override
   Future<void> cancel() async {
     cancels++;
+    recording = false;
   }
 
   @override
-  Future<void> speak(String text) async {
+  Future<void> speak(String text, {VoidCallback? onStarted}) async {
+    if (recording) overlapped = true;
     spoken.add(text);
     playback = Completer<void>();
+    onStarted?.call();
     await playback!.future;
   }
 
@@ -54,19 +67,22 @@ class FakeVoice implements ChatVoiceService {
 Future<void> openChat(
   WidgetTester tester,
   FakeVoice voice,
-  http.Client client,
-) async {
+  http.Client client, {
+  ChatImagePicker? imagePicker,
+}) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(1200, 900);
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!),
       home: ChatScreen(
         client: client,
         conversationRepository: FakeConversationRepository(),
         accessTokenProvider: () => 'test-token',
         voiceService: voice,
+        imagePicker: imagePicker,
       ),
     ),
   );
@@ -75,7 +91,129 @@ Future<void> openChat(
   await tester.pumpAndSettle();
 }
 
+class VoiceTestGallery implements ChatImagePicker {
+  @override
+  Future<SelectedChatImage?> pickImage() async => SelectedChatImage(
+    bytes: base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/h00AAAAASUVORK5CYII='), mimeType: 'image/png', fileName: 'draft.png');
+}
+
+Future<void> submitAvatarText(WidgetTester tester, String text) async {
+  final avatar = find.byType(VoiceAvatarScreen);
+  expect(avatar, findsOneWidget);
+  final field = find.descendant(of: avatar, matching: find.byType(TextField));
+  await tester.enterText(field, text);
+  // enterText updates the controller but does not pump its listening builder.
+  await tester.pumpAndSettle();
+  final send = find.ancestor(
+    of: find.descendant(of: avatar, matching: find.text('Envoyer')),
+    matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+  );
+  await tester.ensureVisible(send);
+  await tester.pumpAndSettle();
+  expect(send.hitTestable(), findsOneWidget);
+  expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+  await tester.tap(send);
+}
+
 void main() {
+  testWidgets('continuous avatar sends a text turn, speaks its answer, then listens after completion', (tester) async {
+    final voice = FakeVoice();
+    final requests = <http.Request>[];
+    await openChat(tester, voice, MockClient((request) async {
+      requests.add(request);
+      return http.Response(jsonEncode({'answer': 'Réponse vérifiée', 'sources': [{'source':'Brochure EMSI', 'page':9}], 'images': []}), 200, headers: {'content-type': 'application/json'});
+    }));
+    await tester.tap(find.byKey(const ValueKey('navigation-assistant vocal')));
+    await tester.pumpAndSettle();
+    expect(voice.spoken, isEmpty);
+    final continuous = find.text('Conversation continue');
+    await tester.ensureVisible(continuous);
+    await tester.tap(continuous);
+    await tester.pumpAndSettle();
+    expect(voice.listenCalls, 1);
+    voice.emit!('Les filières');
+    voice.done!();
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(1));
+    expect(requests.single.url.path, endsWith('/chat'));
+    expect(jsonDecode(requests.single.body), containsPair('mode', 'agentic'));
+    expect(jsonDecode(requests.single.body), containsPair('question', 'Les filières'));
+    expect(voice.spoken, ['Réponse vérifiée']);
+    expect(voice.listenCalls, 1);
+    expect(voice.overlapped, isFalse);
+    voice.playback!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(voice.listenCalls, 2);
+    await tester.ensureVisible(find.text('Arrêter audio'));
+    await tester.tap(find.text('Arrêter audio'));
+    await tester.pumpAndSettle();
+    voice.emit!('late speech');
+    voice.done!();
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(1));
+    expect(voice.overlapped, isFalse);
+  });
+
+  testWidgets('pending image blocks avatar entry and later voice sends text only', (tester) async {
+    final voice = FakeVoice();
+    final requests = <http.Request>[];
+    await openChat(tester, voice, MockClient((request) async {
+      requests.add(request);
+      return http.Response(jsonEncode({'answer': 'Réponse vocale', 'sources': [], 'images': []}), 200, headers: {'content-type': 'application/json'});
+    }), imagePicker: VoiceTestGallery());
+    await tester.tap(find.byKey(const ValueKey('attach-image-button')));
+    await tester.pumpAndSettle();
+    final suggestion = find.text('Quels sont les campus EMSI ?');
+    await tester.ensureVisible(suggestion);
+    await tester.tap(suggestion);
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    expect(find.text('draft.png'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('navigation-assistant vocal')));
+    await tester.pumpAndSettle();
+    expect(find.byType(VoiceAvatarScreen), findsNothing);
+    expect(find.text('draft.png'), findsOneWidget);
+    expect(requests, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('remove-selected-image')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('navigation-assistant vocal')));
+    await tester.pumpAndSettle();
+    await submitAvatarText(tester, 'Question sans image');
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(1));
+    expect(requests.single.url.path, endsWith('/chat'));
+    expect(jsonDecode(requests.single.body), containsPair('question', 'Question sans image'));
+    expect(voice.spoken, ['Réponse vocale']);
+    expect(voice.overlapped, isFalse);
+    await tester.tap(find.text('Arrêter audio'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('interrupting a pending RAG turn suppresses automatic playback without losing the answer', (tester) async {
+    final voice = FakeVoice();
+    final pending = Completer<http.Response>();
+    var calls = 0;
+    await openChat(tester, voice, MockClient((_) { calls++; return pending.future; }));
+    await tester.tap(find.byKey(const ValueKey('navigation-assistant vocal')));
+    await tester.pumpAndSettle();
+    await submitAvatarText(tester, 'Question en attente');
+    await tester.pump();
+    expect(calls, 1);
+    expect(find.text('Recherche documentaire en cours'), findsOneWidget);
+    await tester.tap(find.text('Arrêter audio'));
+    await tester.pump();
+    pending.complete(http.Response(jsonEncode({'answer': 'Réponse conservée', 'sources': [], 'images': []}), 200, headers: {'content-type': 'application/json'}));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(voice.spoken, isEmpty);
+    final scrollable = find.descendant(of: find.byKey(const ValueKey('avatar-conversation-scroll')), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.text('Réponse conservée'), 150, scrollable: scrollable);
+    await tester.ensureVisible(find.text('Réponse conservée'));
+    await tester.pumpAndSettle();
+    expect(find.text('Réponse conservée'), findsOneWidget);
+  });
   testWidgets('leaving the chat cancels recognition and ignores late results', (
     tester,
   ) async {

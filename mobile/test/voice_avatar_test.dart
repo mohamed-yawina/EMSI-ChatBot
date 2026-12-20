@@ -36,7 +36,7 @@ void main() {
     expect(sent, 1);
     await show(VoiceAvatarPhase.thinking);
     expect(find.text('Recherche documentaire en cours'), findsOneWidget);
-    expect(find.byIcon(Icons.hourglass_top), findsOneWidget);
+    expect(tester.widget<VoiceRobotMascot>(find.byType(VoiceRobotMascot)).phase, VoiceAvatarPhase.thinking);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Envoyer')).onPressed, isNull);
     await show(VoiceAvatarPhase.speaking);
     expect(find.text('Lecture en cours'), findsOneWidget);
@@ -72,6 +72,8 @@ void main() {
       scrollable: conversationScroll,
     );
     expect(find.text('Réponse documentaire'), findsOneWidget);
+    expect(find.byType(VoiceRobotMascot).hitTestable(), findsOneWidget);
+    expect(find.text('Brochure EMSI · page 9'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
   });

@@ -102,11 +102,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   late final ChatVoiceService _voice =
       widget.voiceService ?? PlatformChatVoiceService();
   bool _listening = false;
+  bool _listeningStarted = false;
   ChatMessage? _speaking;
+  bool _speechStarted = false;
   int _voiceEpoch = 0;
   Future<void>? _voiceCleanup;
   bool _avatarVisible = false;
   String? _avatarError;
+  bool _avatarAutoSpeak = true;
+  bool _avatarContinuous = false;
+  bool _voiceForeground = true;
+  int _avatarEpoch = 0;
+  Timer? _voiceResumeTimer;
 
   static const String _screenKey = 'chat-workspace';
 
@@ -123,6 +130,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _voiceEpoch++;
+    _voiceResumeTimer?.cancel();
     if (_listening || _speaking != null) unawaited(_cancelVoicePlatform());
     _api.dispose();
     _searchDebounce?.cancel();
@@ -133,7 +141,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _resetConversation() {
-    if (_isLoading) return;
+    if (_isLoading || _isLoadingMessages || _isCreatingConversation || _isPickingImage) return;
     _stopVoice();
     if (_repository != null) {
       _createConversation();
@@ -149,6 +157,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final repository = _repository;
     if (repository == null ||
         _isCreatingConversation ||
+        _isLoadingMessages ||
         _isLoading ||
         _isPickingImage) {
       return;
@@ -163,6 +172,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _activeConversationId = created.id;
+        _controller.clear();
         _selectedImage = null;
         _messages.clear();
         _conversationMemory.clear();
@@ -248,10 +258,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _showDashboard() {
-    if (_isLoading || _isPickingImage) return;
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
     _stopVoice();
     setState(() {
       _activeConversationId = null;
+      _controller.clear();
       _selectedImage = null;
       _dashboardVisible = true;
       _transientChatVisible = false;
@@ -264,10 +275,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _showHistory() {
-    if (_isLoading || _isPickingImage) return;
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
     _stopVoice();
     setState(() {
       _activeConversationId = null;
+      _controller.clear();
       _selectedImage = null;
       _dashboardVisible = false;
       _transientChatVisible = false;
@@ -280,10 +292,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _showFavorites() {
-    if (_isLoading || _isPickingImage) return;
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
     _stopVoice();
     setState(() {
       _activeConversationId = null;
+      _controller.clear();
       _selectedImage = null;
       _dashboardVisible = false;
       _transientChatVisible = false;
@@ -296,10 +309,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _setArchivedFilter(bool value) {
-    if (_isLoading || _isPickingImage) return;
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
     _stopVoice();
     setState(() {
       _activeConversationId = null;
+      _controller.clear();
       _selectedImage = null;
       _dashboardVisible = false;
       _transientChatVisible = false;
@@ -313,7 +327,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _openConversation(ConversationSummary conversation) async {
     final repository = _repository;
-    if (repository == null || _isLoading || _isPickingImage) return;
+    if (repository == null || _isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
     _stopVoice();
     setState(() {
       _isLoadingMessages = true;
@@ -333,6 +347,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         }
       }
       setState(() {
+        if (_activeConversationId != conversation.id) _controller.clear();
         _activeConversationId = conversation.id;
         _selectedImage = null;
         _dashboardVisible = false;
@@ -449,21 +464,33 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _stopVoice() {
-    if (!_listening && _speaking == null) return;
+  void _queueVoiceCleanup() {
+    _voiceCleanup = (_voiceCleanup ?? Future<void>.value()).then((_) => _cancelVoicePlatform());
+  }
+
+  void _stopVoice({bool preserveAvatarCycle = false}) {
+    _voiceResumeTimer?.cancel();
+    final active = _listening || _speaking != null;
+    if (!preserveAvatarCycle && _avatarVisible) _avatarEpoch++;
+    if (!active && (preserveAvatarCycle || !_avatarContinuous)) return;
     _voiceEpoch++;
     setState(() {
       _listening = false;
+      _listeningStarted = false;
       _speaking = null;
+      _speechStarted = false;
+      if (!preserveAvatarCycle) _avatarContinuous = false;
     });
-    _voiceCleanup = _cancelVoicePlatform();
+    if (active) _queueVoiceCleanup();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _voiceForeground = true;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
+      _voiceForeground = false;
       _stopVoice();
     }
   }
@@ -473,30 +500,48 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _stopVoice();
       return;
     }
-    if (_isLoading || !_voice.supported) return;
+    if (_isLoading || _isLoadingMessages || _isCreatingConversation || _isPickingImage || !_voice.supported || !_voiceForeground) return;
+    if (_avatarVisible && !_avatarAuthorized) return;
     final epoch = ++_voiceEpoch;
     final draft = _controller.text.trimRight();
+    var heardSpeech = false;
     setState(() {
       _avatarError = null;
       _listening = true;
+      _listeningStarted = false;
       _speaking = null;
+      _speechStarted = false;
     });
     try {
       await _voiceCleanup;
       await _voice.stopSpeaking();
-      if (!mounted || epoch != _voiceEpoch) return;
+      if (!mounted || epoch != _voiceEpoch || (_avatarVisible && !_avatarAuthorized) || !_voiceForeground) return;
       await _voice.listen(
+        onStarted: () {
+          if (mounted && epoch == _voiceEpoch && _listening) setState(() => _listeningStarted = true);
+        },
         onText: (text) {
           if (!mounted || epoch != _voiceEpoch || !_listening) return;
+          if (!_listeningStarted) setState(() => _listeningStarted = true);
           final value = draft.isEmpty ? text : '$draft $text';
+          heardSpeech = text.trim().isNotEmpty;
           _controller.value = TextEditingValue(
             text: value,
             selection: TextSelection.collapsed(offset: value.length),
           );
         },
         onDone: () {
-          if (mounted && epoch == _voiceEpoch) {
-            setState(() => _listening = false);
+          if (mounted && epoch == _voiceEpoch && _listening) {
+            setState(() { _listening = false; _listeningStarted = false; });
+            _queueVoiceCleanup();
+            if (_avatarVisible && _avatarContinuous) {
+              if (heardSpeech && _avatarAuthorized) {
+                _sendAvatarQuestion();
+              } else {
+                _stopVoice();
+                _showNotice('Aucune parole reconnue. Relancez la dictée.');
+              }
+            }
           }
         },
         onError: (message) {
@@ -514,34 +559,58 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _readMessage(ChatMessage message) async {
+  Future<void> _readMessage(ChatMessage message, {int? resumeAvatarEpoch}) async {
     if (_speaking == message) {
       _stopVoice();
       return;
     }
-    if (!_voice.supported || message.isUser || message.isError) return;
+    if (!_voice.supported || message.isUser || message.isError || _isLoading || !_voiceForeground) return;
+    if (_avatarVisible && (!_avatarAuthorized || !_messages.contains(message))) return;
+    if (_speaking != null) return;
+    _voiceResumeTimer?.cancel();
     final epoch = ++_voiceEpoch;
     setState(() {
       _avatarError = null;
       _listening = false;
+      _listeningStarted = false;
       _speaking = message;
+      _speechStarted = false;
+      if (resumeAvatarEpoch == null) _avatarContinuous = false;
     });
+    var completed = false;
     try {
       await _voiceCleanup;
       await _voice.cancel();
       await _voice.stopSpeaking();
-      if (!mounted || epoch != _voiceEpoch) return;
-      await _voice.speak(message.text);
+      if (!mounted || epoch != _voiceEpoch || (_avatarVisible && !_avatarAuthorized) || !_voiceForeground) return;
+      await _voice.speak(message.text, onStarted: () {
+        if (mounted && epoch == _voiceEpoch && _speaking == message) setState(() => _speechStarted = true);
+      });
+      completed = true;
     } catch (_) {
       if (mounted && epoch == _voiceEpoch) {
+        _stopVoice();
         _showNotice('Lecture française indisponible.');
       }
     } finally {
-      if (mounted && epoch == _voiceEpoch) setState(() => _speaking = null);
+      if (mounted && epoch == _voiceEpoch) setState(() { _speaking = null; _speechStarted = false; });
+    }
+    if (completed && resumeAvatarEpoch != null && mounted && epoch == _voiceEpoch &&
+        _avatarVisible && _avatarContinuous && _avatarAuthorized && resumeAvatarEpoch == _avatarEpoch) {
+      _voiceResumeTimer = Timer(const Duration(milliseconds: 450), () {
+        if (mounted && epoch == _voiceEpoch && resumeAvatarEpoch == _avatarEpoch && _avatarContinuous &&
+            _avatarAuthorized && _voiceForeground && _controller.text.trim().isEmpty) {
+          unawaited(_toggleMicrophone());
+        }
+      });
     }
   }
 
   Future<void> _sendMessage([String? suggestedQuestion]) async {
+    if (suggestedQuestion != null && _selectedImage != null) {
+      _showNotice('Envoyez ou retirez la pièce jointe avant d’utiliser une suggestion.');
+      return;
+    }
     await _submitQuestion(
       suggestedQuestion ?? _controller.text,
       attachment: _selectedImage,
@@ -568,7 +637,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _pickImage({
     ChatImageSource source = ChatImageSource.gallery,
   }) async {
-    if (_isLoading || _isPickingImage) return;
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
     final token =
         widget.accessTokenProvider?.call() ??
         widget.supabaseClient?.auth.currentSession?.accessToken;
@@ -618,14 +687,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     SelectedChatImage? attachment,
     bool? agentic,
     bool? includeImages,
+    bool avatarTurn = false,
   }) async {
-    if (_isLoading || _isPickingImage) return;
-    _stopVoice();
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
+    if (avatarTurn && (!_avatarAuthorized || attachment != null || _selectedImage != null)) return;
+    _stopVoice(preserveAvatarCycle: avatarTurn);
     final question = rawQuestion.trim();
     if (question.isEmpty) return;
     final requestId = retryRequestId ?? _newRequestId();
     final agentMode = agentic ?? _agentic;
     final imageMode = includeImages ?? _includeImages;
+    final avatarEpoch = _avatarEpoch;
+    final ownerId = widget.supabaseClient?.auth.currentUser?.id;
+    final requestToken = _accessToken;
+    var requestConversation = _activeConversationId;
+    bool sameOwner() => mounted && (_repository == null ||
+        (widget.supabaseClient?.auth.currentUser?.id == ownerId &&
+        (ownerId != null ? _accessToken?.isNotEmpty == true : _accessToken == requestToken)));
+    ChatMessage? freshAnswer;
 
     _controller.clear();
     setState(() {
@@ -665,9 +744,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _scrollToBottom();
 
     try {
+      if (avatarTurn) await _voiceCleanup;
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
       if (_repository != null && _activeConversationId == null) {
         final conversation = await _repository.createConversation();
-        if (!mounted) return;
+        if (!sameOwner() || _activeConversationId != requestConversation) return;
+        requestConversation = conversation.id;
         setState(() => _activeConversationId = conversation.id);
       }
       final response = await _api.sendQuestion(
@@ -675,28 +757,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         history: _conversationMemory.messages,
         includeImages: imageMode,
         agentic: agentMode,
-        conversationId: _activeConversationId,
+        conversationId: requestConversation,
         accessToken:
             widget.accessTokenProvider?.call() ??
             widget.supabaseClient?.auth.currentSession?.accessToken,
         requestId: requestId,
         attachment: attachment,
       );
-      if (!mounted) return;
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
+      final answer = ChatMessage(text: response.answer, isUser: false, sources: response.sources, images: response.images, agent: response.agent);
+      freshAnswer = answer;
       setState(() {
         _conversationMemory.recordExchange(question, response.answer);
-        _messages.add(
-          ChatMessage(
-            text: response.answer,
-            isUser: false,
-            sources: response.sources,
-            images: response.images,
-            agent: response.agent,
-          ),
-        );
+        _messages.add(answer);
       });
       if (_repository != null) await _loadConversations();
     } on ChatRequestException catch (error) {
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
       _appendError(
         error.message,
         question,
@@ -706,6 +783,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         imageMode,
       );
     } on ConversationRepositoryException catch (error) {
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
       _appendError(
         error.message,
         question,
@@ -715,6 +793,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         imageMode,
       );
     } catch (_) {
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
       _appendError(
         'Une erreur inattendue est survenue. Réessayez.',
         question,
@@ -728,6 +807,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         setState(() => _isLoading = false);
         _scrollToBottom();
       }
+    }
+    final answer = freshAnswer;
+    if (avatarTurn && answer?.agent?.rateLimited == true && sameOwner() && _avatarVisible && avatarEpoch == _avatarEpoch) {
+      _stopVoice();
+      _showNotice('Limite Groq atteinte. Réessayez lorsque le service est disponible.');
+      return;
+    }
+    if (avatarTurn && answer != null && sameOwner() && _activeConversationId == requestConversation &&
+        _avatarVisible && _avatarAutoSpeak && avatarEpoch == _avatarEpoch && _voiceForeground && _avatarAuthorized) {
+      unawaited(_readMessage(answer, resumeAvatarEpoch: avatarEpoch));
+    } else if (avatarTurn && answer == null && mounted && _avatarVisible) {
+      _stopVoice();
     }
   }
 
@@ -945,6 +1036,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _stopVoice();
     setState(() {
       _avatarVisible = true;
+      _avatarEpoch++;
+      _avatarContinuous = false;
       _avatarError = null;
     });
   }
@@ -955,11 +1048,36 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _sendAvatarQuestion() {
-    if (_accessToken?.isNotEmpty != true || _repository == null) {
+    if (!_avatarAuthorized) {
       _showNotice('Votre session a expiré.');
       return;
     }
-    unawaited(_submitQuestion(_controller.text, agentic: true));
+    if (_selectedImage != null) {
+      _showNotice('Retirez la pièce jointe avant une question vocale.');
+      return;
+    }
+    unawaited(_submitQuestion(_controller.text, agentic: true, avatarTurn: true));
+  }
+
+  bool get _avatarAuthorized => _repository != null && _accessToken?.isNotEmpty == true;
+
+  void _setAvatarAutoSpeak(bool enabled) {
+    if (!enabled) _stopVoice();
+    setState(() => _avatarAutoSpeak = enabled);
+  }
+
+  void _setAvatarContinuous(bool enabled) {
+    if (!enabled) { _stopVoice(); return; }
+    if (!_avatarAuthorized || !_voice.supported || !_voiceForeground || _isLoading) return;
+    setState(() { _avatarContinuous = true; _avatarAutoSpeak = true; });
+    if (!_listening && _speaking == null && _controller.text.trim().isEmpty) unawaited(_toggleMicrophone());
+  }
+
+  void _interruptAvatar() {
+    _stopVoice();
+    if (_isLoading) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Audio interrompu. La recherche en cours continue.')));
+    }
   }
 
   @override
@@ -968,7 +1086,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final authenticated = _repository != null && _accessToken?.isNotEmpty == true;
       final latestError = _messages.isNotEmpty && _messages.last.isError ? _messages.last.text : null;
       final error = authenticated ? _avatarError ?? latestError : 'Votre session a expiré.';
-      final phase = _isLoading ? VoiceAvatarPhase.thinking : _listening ? VoiceAvatarPhase.listening : _speaking != null ? VoiceAvatarPhase.speaking : error != null ? VoiceAvatarPhase.error : VoiceAvatarPhase.idle;
+      final phase = _isLoading ? VoiceAvatarPhase.thinking : _listeningStarted ? VoiceAvatarPhase.listening : _speechStarted ? VoiceAvatarPhase.speaking : error != null ? VoiceAvatarPhase.error : VoiceAvatarPhase.idle;
       return VoiceAvatarScreen(
         phase: phase,
         greeting: emsiGreeting(displayName: authenticated ? _displayName : null, email: authenticated ? widget.profileEmail : null),
@@ -976,9 +1094,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         messages: authenticated ? _messages : const [],
         voiceSupported: authenticated && _voice.supported,
         error: error,
+        audioStarting: (_listening && !_listeningStarted) || (_speaking != null && !_speechStarted),
+        autoSpeak: _avatarAutoSpeak,
+        continuous: _avatarContinuous,
+        onAutoSpeakChanged: _setAvatarAutoSpeak,
+        onContinuousChanged: _setAvatarContinuous,
+        authenticated: authenticated,
         speaking: _speaking,
         onMicrophone: _toggleMicrophone,
-        onStop: _stopVoice,
+        onStop: _interruptAvatar,
         onSend: _sendAvatarQuestion,
         onRead: _readMessage,
         onClose: _closeVoiceAvatar,
