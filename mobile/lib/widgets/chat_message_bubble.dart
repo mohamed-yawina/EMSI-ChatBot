@@ -252,25 +252,27 @@ class SourceReferences extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: theme.colorScheme.outlineVariant),
               ),
-              child: Row(
+              child: LayoutBuilder(builder: (context, constraints) => Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
+                  if (constraints.maxWidth >= 64) ...[
+                    Icon(
                     Icons.description_outlined,
                     size: 15,
                     color: theme.colorScheme.primary,
-                  ),
-                  const SizedBox(width: 6),
-                  ConstrainedBox(
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 250),
                     child: Text(
                       '${source.name} · page ${source.page}',
-                      overflow: TextOverflow.ellipsis,
+                      softWrap: true,
                       style: theme.textTheme.labelSmall,
                     ),
-                  ),
+                  )),
                 ],
-              ),
+              )),
             ),
         ],
       ),

@@ -1,9 +1,20 @@
 import 'package:emsi_chatbot/models/chat_models.dart';
 import 'package:emsi_chatbot/screens/voice_avatar_screen.dart';
+import 'package:emsi_chatbot/widgets/chat_message_bubble.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('source references wrap within narrow constraints', (tester) async {
+    const citation = 'Brochure EMSI — présentation des programmes · page 123';
+    await tester.pumpWidget(const MaterialApp(home: Center(child: SizedBox(
+      width: 110,
+      child: SourceReferences(sources: [ChatSource(name: 'Brochure EMSI — présentation des programmes', page: '123')]),
+    ))));
+    expect(find.text(citation), findsOneWidget);
+    expect(tester.getSize(find.text(citation)).width, lessThanOrEqualTo(110));
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('avatar exposes real states and editable explicit submission', (tester) async {
     final controller = TextEditingController();
     var sent = 0;
@@ -75,6 +86,60 @@ void main() {
     expect(find.byType(HumanAvatarPortrait).hitTestable(), findsOneWidget);
     expect(find.text('Brochure EMSI · page 9'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
+  testWidgets('fullscreen retains the portrait and voice controls, then restores citations', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final controller = TextEditingController(text: 'Question en cours');
+    final answer = ChatMessage(text: 'Réponse documentaire', isUser: false,
+      sources: const [ChatSource(name: 'Brochure EMSI', page: '9')]);
+    var stops = 0;
+    var closes = 0;
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!),
+      home: VoiceAvatarScreen(
+        phase: VoiceAvatarPhase.speaking, controller: controller, messages: [answer],
+        voiceSupported: true, speaking: answer, onMicrophone: () {}, onStop: () => stops++,
+        onSend: () {}, onRead: (_) {}, onClose: () => closes++,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final portrait = find.byType(HumanAvatarPortrait);
+    final portraitState = tester.state(portrait);
+    final initialHeight = tester.getSize(portrait).height;
+    await tester.tap(find.byKey(const ValueKey('avatar-fullscreen')));
+    await tester.pumpAndSettle();
+    expect(tester.state(portrait), same(portraitState));
+    expect(tester.getSize(portrait).height, greaterThan(initialHeight));
+    expect(tester.widget<HumanAvatarPortrait>(portrait).reliefDepth, isTrue);
+    await tester.tap(find.byKey(const ValueKey('avatar-relief-mode')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<HumanAvatarPortrait>(portrait).reliefDepth, isFalse);
+    expect(tester.widget<HumanAvatarPortrait>(portrait).advancedDepth, isTrue);
+    expect(tester.state(portrait), same(portraitState));
+    expect(find.byKey(const ValueKey('avatar-conversation-scroll')), findsNothing);
+    expect(find.text('Lecture en cours'), findsOneWidget);
+    expect(controller.text, 'Question en cours');
+    final stop = find.text('Arrêter audio');
+    await tester.ensureVisible(stop);
+    await tester.tap(stop);
+    expect(stops, 1);
+    await tester.tap(find.byKey(const ValueKey('avatar-depth-mode')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<HumanAvatarPortrait>(portrait).advancedDepth, isFalse);
+    expect(tester.state(portrait), same(portraitState));
+    await tester.tap(find.byTooltip('Quitter le plein écran'));
+    await tester.pumpAndSettle();
+    expect(tester.state(portrait), same(portraitState));
+    expect(find.byKey(const ValueKey('avatar-conversation-scroll')), findsOneWidget);
+    expect(find.text('Brochure EMSI · page 9'), findsOneWidget);
+    expect(closes, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
     controller.dispose();
   });
 
