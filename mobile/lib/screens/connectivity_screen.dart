@@ -7,12 +7,14 @@ import 'package:nfc_manager/nfc_manager.dart';
 import 'package:nfc_manager/nfc_manager_android.dart';
 
 import '../services/ndef_preview.dart';
+import '../services/browser_connectivity.dart';
 import '../widgets/emsi_brand.dart';
 import '../theme/app_theme.dart';
 
 class ConnectivityScreen extends StatefulWidget {
-  const ConnectivityScreen({super.key, this.nfcFirst = false});
+  const ConnectivityScreen({super.key, this.nfcFirst = false, this.browserConnectivity});
   final bool nfcFirst;
+  final BrowserConnectivity? browserConnectivity;
 
   @override
   State<ConnectivityScreen> createState() => _ConnectivityScreenState();
@@ -20,8 +22,12 @@ class ConnectivityScreen extends StatefulWidget {
 
 class _ConnectivityScreenState extends State<ConnectivityScreen>
     with WidgetsBindingObserver {
-  bool get _supported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _nativeSupported => !_webMode && defaultTargetPlatform == TargetPlatform.android;
+  bool get _webMode => kIsWeb || widget.browserConnectivity != null;
+  late final BrowserConnectivity? _browser;
+  bool get _bleSupported => _nativeSupported || (_browser?.capabilities.bluetooth ?? false);
+  bool get _nfcSupported => _nativeSupported || (_browser?.capabilities.nfc ?? false);
+  bool _webWasConnected = false;
   final _devices = <String, ScanResult>{};
   StreamSubscription<List<ScanResult>>? _results;
   StreamSubscription<bool>? _scanState;
@@ -37,11 +43,59 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
   @override
   void initState() {
     super.initState();
+    _browser = _webMode ? widget.browserConnectivity ?? BrowserConnectivity() : null;
+    _browser?.addListener(_browserChanged);
     WidgetsBinding.instance.addObserver(this);
   }
 
+  void _browserChanged() {
+    if (!mounted) return;
+    final connected = _browser?.connected ?? false;
+    setState(() {
+      if (_webWasConnected && !connected && !_bleBusy) _bleStatus = 'Connexion Bluetooth terminée.';
+      _webWasConnected = connected;
+    });
+  }
+
+  String _browserError(Object error) => switch (error is BrowserHardwareException ? error.failure : BrowserHardwareFailure.failed) {
+    BrowserHardwareFailure.cancelled => 'Opération annulée.',
+    BrowserHardwareFailure.denied => 'Autorisation refusée ou bloquée par le navigateur.',
+    BrowserHardwareFailure.busy => 'Une opération est encore en cours. Fermez la boîte de dialogue du navigateur puis réessayez.',
+    BrowserHardwareFailure.unavailable => 'Matériel indisponible. Vérifiez la radio et la compatibilité.',
+    BrowserHardwareFailure.timeout => 'Délai dépassé. Fermez toute boîte de dialogue encore ouverte.',
+    BrowserHardwareFailure.unsupported => 'Cette fonction est indisponible sur ce navigateur.',
+    BrowserHardwareFailure.failed => 'Opération impossible. Vérifiez le matériel et les autorisations.',
+  };
+
+  Future<void> _startWebBle({required bool connect}) async {
+    final browser = _browser;
+    if (browser == null || !_bleSupported || _bleBusy) return;
+    final run = ++_bleRun;
+    setState(() {
+      _bleBusy = true;
+      _bleStatus = connect ? 'Connexion GATT en cours…' : 'Choisissez un appareil dans le navigateur…';
+    });
+    try {
+      if (connect) {
+        await browser.connect();
+      } else {
+        await browser.selectDevice();
+      }
+      if (!mounted || run != _bleRun) return;
+      setState(() => _bleStatus = connect ? 'Connexion GATT établie.' : 'Appareil sélectionné. Connexion facultative.');
+    } catch (error) {
+      if (mounted && run == _bleRun) setState(() => _bleStatus = _browserError(error));
+    } finally {
+      if (mounted && run == _bleRun) setState(() => _bleBusy = false);
+    }
+  }
+
   Future<void> _startBle() async {
-    if (!_supported || _bleBusy) return;
+    if (_webMode) {
+      await _startWebBle(connect: false);
+      return;
+    }
+    if (!_nativeSupported || _bleBusy) return;
     final run = ++_bleRun;
     setState(() {
       _bleBusy = true;
@@ -84,6 +138,15 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
   }
 
   Future<void> _stopBle(String status) async {
+    if (_webMode) {
+      final browser = _browser;
+      if (!_bleBusy && browser?.selectedName == null) return;
+      final choosing = _bleBusy && browser?.selectedName == null;
+      ++_bleRun;
+      browser?.disconnect(forget: true);
+      if (mounted) setState(() { _bleBusy = false; _bleStatus = choosing ? 'Sélection ignorée. Fermez la boîte de dialogue du navigateur si elle reste ouverte.' : status; });
+      return;
+    }
     if (!_bleBusy) return;
     final run = ++_bleRun;
     await _results?.cancel();
@@ -104,7 +167,11 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
   }
 
   Future<void> _startNfc({required bool scan}) async {
-    if (!_supported || _nfcBusy) return;
+    if (_webMode) {
+      await _startWebNfc(scan: scan);
+      return;
+    }
+    if (!_nativeSupported || _nfcBusy) return;
     final run = ++_nfcRun;
     setState(() {
       _nfcBusy = true;
@@ -177,9 +244,34 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
     }
   }
 
+  Future<void> _startWebNfc({required bool scan}) async {
+    final browser = _browser;
+    if (browser == null || !_nfcSupported || _nfcBusy) return;
+    if (!scan) {
+      setState(() => _nfcStatus = 'API Web NFC disponible. Le matériel et les autorisations seront vérifiés à la lecture.');
+      return;
+    }
+    final run = ++_nfcRun;
+    setState(() { _nfcBusy = true; _records = []; _nfcStatus = 'Autorisez la lecture puis approchez un tag NFC…'; });
+    try {
+      final records = await browser.readNdef();
+      if (!mounted || run != _nfcRun) return;
+      setState(() { _records = records; _nfcStatus = records.isEmpty ? 'Aucun enregistrement NDEF lisible.' : 'Tag NDEF lu.'; });
+    } catch (error) {
+      if (mounted && run == _nfcRun) setState(() => _nfcStatus = _browserError(error));
+    } finally {
+      if (mounted && run == _nfcRun) setState(() => _nfcBusy = false);
+    }
+  }
+
   Future<void> _stopNfc(String status) async {
     if (!_nfcBusy) return;
     final run = ++_nfcRun;
+    if (_webMode) {
+      _browser?.cancelNdef();
+      if (mounted) setState(() { _nfcBusy = false; _nfcStatus = status; });
+      return;
+    }
     _nfcTimer?.cancel();
     try {
       await NfcManager.instance.stopSession();
@@ -207,8 +299,20 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_stopBle('Recherche arrêtée.'));
-    unawaited(_stopNfc('Lecture arrêtée.'));
+    if (_webMode) {
+      ++_bleRun;
+      ++_nfcRun;
+      _browser?.removeListener(_browserChanged);
+      if (widget.browserConnectivity == null) {
+        _browser?.dispose();
+      } else {
+        _browser?.disconnect(forget: true);
+        _browser?.cancelNdef();
+      }
+    } else {
+      unawaited(_stopBle('Recherche arrêtée.'));
+      unawaited(_stopNfc('Lecture arrêtée.'));
+    }
     super.dispose();
   }
 
@@ -217,23 +321,33 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
     final devices = _devices.values.toList()
       ..sort((a, b) => b.rssi.compareTo(a.rssi));
     final colors = Theme.of(context).colorScheme;
-    final availability = Chip(
-      avatar: Icon(_supported ? Icons.smartphone : Icons.info_outline, color: _supported ? colors.onPrimaryContainer : colors.onSurfaceVariant),
-      backgroundColor: _supported ? colors.primaryContainer : colors.surfaceContainerLow,
-      label: Text(_supported ? 'Android · À vérifier' : 'Plateforme non compatible', style: TextStyle(color: _supported ? colors.onPrimaryContainer : colors.onSurfaceVariant)),
+    final browser = _browser;
+    Widget availability(bool supported) => Chip(
+      avatar: Icon(supported ? (_webMode ? Icons.language : Icons.smartphone) : Icons.info_outline, color: supported ? colors.onPrimaryContainer : colors.onSurfaceVariant),
+      backgroundColor: supported ? colors.primaryContainer : colors.surfaceContainerLow,
+      label: Text(supported ? (_webMode ? 'Web · API disponible' : 'Android · À vérifier') :
+        _webMode && !(browser?.capabilities.secureContext ?? false) ? 'Web · HTTPS requis' : 'Plateforme non compatible',
+        style: TextStyle(color: supported ? colors.onPrimaryContainer : colors.onSurfaceVariant)),
     );
     final blePanel = EmsiSectionCard(title: 'Bluetooth Low Energy', icon: Icons.bluetooth, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          availability,
-          Text(_supported ? _bleStatus : 'Non pris en charge'),
+          availability(_bleSupported),
+          Text(_bleSupported ? _bleStatus : 'Non pris en charge'),
+          if (_webMode && _bleSupported) const Text('Le navigateur sélectionne un appareil. RSSI et recherche continue indisponibles.'),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               FilledButton(
-                onPressed: _supported && !_bleBusy ? _startBle : null,
-                child: const Text('Rechercher'),
+                onPressed: _bleSupported && !_bleBusy ? _startBle : null,
+                child: Text(_webMode ? 'Choisir un appareil' : 'Rechercher'),
               ),
+              if (browser != null && browser.selectedName != null) ...[
+                OutlinedButton(onPressed: !_bleBusy && browser.canConnect && !browser.connected ? () => _startWebBle(connect: true) : null,
+                  child: const Text('Connecter GATT')),
+                OutlinedButton(onPressed: browser.connected && !_bleBusy ? browser.disconnect : null,
+                  child: const Text('Déconnecter')),
+              ],
               OutlinedButton(
                 onPressed: _bleBusy
                     ? () => _stopBle('Recherche arrêtée.')
@@ -241,6 +355,10 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
                 child: const Text('Arrêter BLE'),
               ),
             ],
+          ),
+          if (browser != null && browser.selectedName != null) ListTile(
+            leading: const Icon(Icons.bluetooth), title: Text(browser.selectedName!),
+            subtitle: Text(browser.connected ? 'Connecté · RSSI indisponible' : 'Sélectionné · RSSI indisponible'),
           ),
           for (final result in devices)
             ListTile(
@@ -256,21 +374,22 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
             ),
           ]));
     final nfcPanel = EmsiSectionCard(title: 'NFC / NDEF', icon: Icons.nfc, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          availability,
-          Text(_supported ? _nfcStatus : 'Non pris en charge'),
+          availability(_nfcSupported),
+          Text(_nfcSupported ? _nfcStatus : 'Non pris en charge'),
+          if (_webMode && _nfcSupported) const Text('Web NFC requiert un navigateur Android compatible et un tag NDEF.'),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               OutlinedButton(
-                onPressed: _supported && !_nfcBusy
+                onPressed: _nfcSupported && !_nfcBusy
                     ? () => _startNfc(scan: false)
                     : null,
                 child: const Text('Vérifier NFC'),
               ),
               FilledButton(
-                onPressed: _supported && !_nfcBusy
+                onPressed: _nfcSupported && !_nfcBusy
                     ? () => _startNfc(scan: true)
                     : null,
                 child: const Text('Lire un tag'),
@@ -292,7 +411,9 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
       body: SafeArea(child: Center(child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: AppTheme.utilityWidth),
         child: ListView(padding: const EdgeInsets.all(AppTheme.space), children: [
-          if (!_supported) const Padding(padding: EdgeInsets.only(bottom: 12), child: Text('Recherche BLE et NFC indisponibles sur cette plateforme. Utilisez un appareil Android compatible.')),
+          if (!_bleSupported && !_nfcSupported) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(_webMode
+            ? 'Les API Bluetooth et NFC ne sont pas disponibles dans ce contexte. Utilisez un navigateur compatible en HTTPS ou Android natif.'
+            : 'Recherche BLE et NFC indisponibles sur cette plateforme. Utilisez un appareil Android compatible.')),
           widget.nfcFirst ? nfcPanel : blePanel,
           const SizedBox(height: AppTheme.space),
           widget.nfcFirst ? blePanel : nfcPanel,
