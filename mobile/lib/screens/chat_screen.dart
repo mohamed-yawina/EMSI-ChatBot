@@ -109,6 +109,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void>? _voiceCleanup;
   bool _avatarVisible = false;
   String? _avatarError;
+  ChatMessage? _speechRetryMessage;
   bool _avatarAutoSpeak = true;
   bool _avatarContinuous = false;
   bool _voiceForeground = true;
@@ -445,7 +446,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _showNotice(String text) {
-    if (_avatarVisible && mounted) setState(() => _avatarError = text);
+    if (_avatarVisible && mounted) {
+      setState(() {
+        _avatarError = text;
+        _speechRetryMessage = null;
+      });
+    }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(text)));
@@ -465,7 +471,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   void _queueVoiceCleanup() {
-    _voiceCleanup = (_voiceCleanup ?? Future<void>.value()).then((_) => _cancelVoicePlatform());
+    final cleanup = (_voiceCleanup ?? Future<void>.value()).then((_) => _cancelVoicePlatform());
+    _voiceCleanup = cleanup;
+    unawaited(cleanup.whenComplete(() {
+      if (identical(_voiceCleanup, cleanup)) _voiceCleanup = null;
+    }));
   }
 
   void _stopVoice({bool preserveAvatarCycle = false}) {
@@ -569,8 +579,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (_speaking != null) return;
     _voiceResumeTimer?.cancel();
     final epoch = ++_voiceEpoch;
+    final wasListening = _listening;
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
     setState(() {
       _avatarError = null;
+      _speechRetryMessage = null;
       _listening = false;
       _listeningStarted = false;
       _speaking = message;
@@ -579,18 +592,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
     var completed = false;
     try {
-      await _voiceCleanup;
-      await _voice.cancel();
-      await _voice.stopSpeaking();
+      final cleanup = _voiceCleanup;
+      if (cleanup != null) await cleanup;
+      if (wasListening) await _voice.cancel();
       if (!mounted || epoch != _voiceEpoch || (_avatarVisible && !_avatarAuthorized) || !_voiceForeground) return;
-      await _voice.speak(message.text, onStarted: () {
+      final result = await _voice.speak(message.text, onStarted: () {
         if (mounted && epoch == _voiceEpoch && _speaking == message) setState(() => _speechStarted = true);
       });
-      completed = true;
+      if (!mounted || epoch != _voiceEpoch) return;
+      completed = result == VoicePlaybackResult.completed;
+      if (!completed) {
+        _stopVoice();
+        if (result != VoicePlaybackResult.cancelled) {
+          _reportPlaybackFailure(message, result);
+        }
+      }
     } catch (_) {
       if (mounted && epoch == _voiceEpoch) {
         _stopVoice();
-        _showNotice('Lecture française indisponible.');
+        _reportPlaybackFailure(message, VoicePlaybackResult.failed);
       }
     } finally {
       if (mounted && epoch == _voiceEpoch) setState(() { _speaking = null; _speechStarted = false; });
@@ -603,6 +623,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           unawaited(_toggleMicrophone());
         }
       });
+    }
+  }
+
+  void _reportPlaybackFailure(ChatMessage message, VoicePlaybackResult result) {
+    _showNotice(switch (result) {
+      VoicePlaybackResult.blocked => _avatarVisible
+          ? 'Lecture automatique bloquée. Appuyez sur Lire la réponse maintenant.'
+          : 'Lecture bloquée par le navigateur. Relancez la lecture depuis la réponse.',
+      VoicePlaybackResult.unavailable => 'Aucune voix française disponible sur cet appareil.',
+      VoicePlaybackResult.timedOut => 'La lecture vocale a dépassé le délai autorisé.',
+      _ => 'La lecture vocale a échoué. Réessayez.',
+    });
+    if (_avatarVisible && _avatarAuthorized && _messages.contains(message)) {
+      setState(() => _speechRetryMessage = message);
     }
   }
 
@@ -1094,6 +1128,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         messages: authenticated ? _messages : const [],
         voiceSupported: authenticated && _voice.supported,
         error: error,
+        onRetryPlayback: authenticated && _voice.supported && _avatarError != null &&
+                _speaking == null && !_isLoading && _messages.contains(_speechRetryMessage)
+            ? () => _readMessage(_speechRetryMessage!)
+            : null,
         audioStarting: (_listening && !_listeningStarted) || (_speaking != null && !_speechStarted),
         autoSpeak: _avatarAutoSpeak,
         continuous: _avatarContinuous,

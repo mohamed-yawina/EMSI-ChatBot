@@ -24,7 +24,9 @@ class FakeVoice implements ChatVoiceService {
   bool recording = false;
   bool overlapped = false;
   final spoken = <String>[];
-  Completer<void>? playback;
+  Completer<VoicePlaybackResult>? playback;
+  VoicePlaybackResult? nextPlaybackResult;
+  VoidCallback? playbackStarted;
   @override
   Future<void> listen({
     required ValueChanged<String> onText,
@@ -48,18 +50,22 @@ class FakeVoice implements ChatVoiceService {
   }
 
   @override
-  Future<void> speak(String text, {VoidCallback? onStarted}) async {
+  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted}) async {
     if (recording) overlapped = true;
     spoken.add(text);
-    playback = Completer<void>();
+    final immediate = nextPlaybackResult;
+    nextPlaybackResult = null;
+    if (immediate != null) return immediate;
+    playback = Completer<VoicePlaybackResult>();
+    playbackStarted = onStarted;
     onStarted?.call();
-    await playback!.future;
+    return playback!.future;
   }
 
   @override
   Future<void> stopSpeaking() async {
     if (playback case final pending? when !pending.isCompleted) {
-      pending.complete();
+      pending.complete(VoicePlaybackResult.cancelled);
     }
   }
 }
@@ -116,6 +122,85 @@ Future<void> submitAvatarText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  test('French voice selection prefers France and accepts regional locales', () {
+    expect(preferredFrenchVoice(['en-US', 'fr_CA', 'FR_fr'], (voice) => voice), 'FR_fr');
+    expect(preferredFrenchVoice(['en-US', 'fr-MA'], (voice) => voice), 'fr-MA');
+    expect(preferredFrenchVoice(['fraud', 'en-US'], (voice) => voice), isNull);
+  });
+
+  test('delayed browser inventory is refreshed and cancellation stops discovery', () async {
+    var attempts = 0;
+    final voice = await waitForFrenchVoice<String>(
+      () => attempts == 2 ? 'fr-CA' : null,
+      wait: () async { attempts++; },
+      cancelled: () => false,
+    );
+    expect(voice, 'fr-CA');
+    expect(attempts, 2);
+    attempts = 0;
+    expect(await waitForFrenchVoice<String>(
+      () => throw StateError('Discovery after cancellation'),
+      wait: () async { attempts++; },
+      cancelled: () => attempts > 0,
+    ), isNull);
+    expect(attempts, 1);
+  });
+
+  testWidgets('blocked autoplay offers manual retry and clears the old error', (tester) async {
+    final voice = FakeVoice()..nextPlaybackResult = VoicePlaybackResult.blocked;
+    await openChat(tester, voice, MockClient((_) async => http.Response(
+      jsonEncode({'answer': 'Réponse', 'sources': [], 'images': []}), 200,
+      headers: {'content-type': 'application/json'},
+    )));
+    await tester.tap(find.byKey(const ValueKey('navigation-assistant vocal')));
+    await tester.pumpAndSettle();
+    await submitAvatarText(tester, 'Question');
+    await tester.pumpAndSettle();
+    final avatar = find.byType(VoiceAvatarScreen);
+    expect(tester.widget<VoiceAvatarScreen>(avatar).phase, VoiceAvatarPhase.error);
+    expect(tester.widget<VoiceAvatarScreen>(avatar).error, contains('Lecture automatique bloquée'));
+    final retry = find.text('Lire la réponse maintenant');
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(voice.spoken, ['Réponse', 'Réponse']);
+    expect(tester.widget<VoiceAvatarScreen>(avatar).error, isNull);
+    expect(tester.widget<VoiceAvatarScreen>(avatar).phase, VoiceAvatarPhase.speaking);
+    voice.playback!.complete(VoicePlaybackResult.completed);
+    await tester.pumpAndSettle();
+    expect(tester.widget<VoiceAvatarScreen>(avatar).phase, VoiceAvatarPhase.idle);
+    expect(voice.overlapped, isFalse);
+  });
+
+  testWidgets('cancelled automatic playback does not report failure or restart microphone', (tester) async {
+    final voice = FakeVoice();
+    await openChat(tester, voice, MockClient((_) async => http.Response(
+      jsonEncode({'answer': 'Réponse', 'sources': [], 'images': []}), 200,
+      headers: {'content-type': 'application/json'},
+    )));
+    await tester.tap(find.byKey(const ValueKey('navigation-assistant vocal')));
+    await tester.pumpAndSettle();
+    final continuous = find.text('Conversation continue');
+    await tester.ensureVisible(continuous);
+    await tester.tap(continuous);
+    await tester.pumpAndSettle();
+    voice.emit!('Question');
+    voice.done!();
+    await tester.pumpAndSettle();
+    expect(voice.spoken, ['Réponse']);
+    voice.playback!.complete(VoicePlaybackResult.cancelled);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    voice.playbackStarted?.call(); // Late callback from the cancelled attempt.
+    await tester.pump();
+    final avatar = tester.widget<VoiceAvatarScreen>(find.byType(VoiceAvatarScreen));
+    expect(avatar.error, isNull);
+    expect(avatar.phase, VoiceAvatarPhase.idle);
+    expect(voice.listenCalls, 1);
+    expect(voice.overlapped, isFalse);
+  });
+
   testWidgets('continuous avatar sends a text turn, speaks its answer, then listens after completion', (tester) async {
     final voice = FakeVoice();
     final requests = <http.Request>[];
@@ -141,7 +226,7 @@ void main() {
     expect(voice.spoken, ['Réponse vérifiée']);
     expect(voice.listenCalls, 1);
     expect(voice.overlapped, isFalse);
-    voice.playback!.complete();
+    voice.playback!.complete(VoicePlaybackResult.completed);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();

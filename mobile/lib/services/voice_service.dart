@@ -1,8 +1,11 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart';
+
+import 'voice_playback.dart';
+import 'voice_playback_native.dart'
+    if (dart.library.js_interop) 'voice_playback_web.dart' as platform;
+
+export 'voice_playback.dart';
 
 abstract class ChatVoiceService {
   bool get supported;
@@ -13,19 +16,17 @@ abstract class ChatVoiceService {
     VoidCallback? onStarted,
   });
   Future<void> cancel();
-  Future<void> speak(String text, {VoidCallback? onStarted});
+  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted});
   Future<void> stopSpeaking();
 }
 
 class PlatformChatVoiceService implements ChatVoiceService {
   final SpeechToText _speech = SpeechToText();
-  final FlutterTts _tts = FlutterTts();
+  final FrenchSpeechOutput _output = platform.createVoicePlayback();
   VoidCallback? _done;
   ValueChanged<String>? _error;
   VoidCallback? _started;
-  Completer<bool>? _playback;
   int _session = 0;
-  int _speechSession = 0;
 
   @override
   bool get supported =>
@@ -106,56 +107,11 @@ class PlatformChatVoiceService implements ChatVoiceService {
   }
 
   @override
-  Future<void> speak(String text, {VoidCallback? onStarted}) async {
-    if (!supported) throw StateError('Lecture vocale indisponible.');
-    final session = ++_speechSession;
-    final language = await _tts.isLanguageAvailable('fr-FR') == true
-        ? 'fr-FR'
-        : 'fr';
-    if (await _tts.isLanguageAvailable(language) != true) {
-      throw StateError('Voix française indisponible.');
-    }
-    await _tts.setLanguage(language);
-    // Use platform completion/error events because Web can leave its
-    // awaitSpeakCompletion future unresolved when synthesis fails.
-    await _tts.awaitSpeakCompletion(false);
-    if (session != _speechSession) return;
-    final playback = Completer<bool>();
-    _playback = playback;
-    var started = false;
-    void finish(bool success) {
-      if (session == _speechSession && !playback.isCompleted) playback.complete(success);
-    }
-    _tts.setStartHandler(() {
-      if (session != _speechSession || playback.isCompleted) return;
-      started = true;
-      onStarted?.call();
-    });
-    _tts.setCompletionHandler(() { if (started) finish(true); });
-    _tts.setErrorHandler((_) => finish(false));
-    _tts.setCancelHandler(() => finish(false));
-    try {
-      final result = await _tts.speak(text).timeout(const Duration(seconds: 15));
-      if (result == 0 || result == false) finish(false);
-      final completed = await playback.future.timeout(const Duration(minutes: 3), onTimeout: () => false);
-      if (session == _speechSession && !completed) {
-        await stopSpeaking();
-        throw StateError('Lecture vocale interrompue ou indisponible.');
-      }
-    } finally {
-      if (identical(_playback, playback)) _playback = null;
-    }
+  Future<VoicePlaybackResult> speak(String text, {VoidCallback? onStarted}) async {
+    if (!supported) return VoicePlaybackResult.unavailable;
+    return _output.speak(text, onStarted: onStarted);
   }
 
   @override
-  Future<void> stopSpeaking() async {
-    _speechSession++;
-    final playback = _playback;
-    _playback = null;
-    try {
-      if (supported) await _tts.stop();
-    } finally {
-      if (playback != null && !playback.isCompleted) playback.complete(false);
-    }
-  }
+  Future<void> stopSpeaking() => _output.stop();
 }

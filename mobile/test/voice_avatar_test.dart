@@ -36,7 +36,7 @@ void main() {
     expect(sent, 1);
     await show(VoiceAvatarPhase.thinking);
     expect(find.text('Recherche documentaire en cours'), findsOneWidget);
-    expect(tester.widget<VoiceRobotMascot>(find.byType(VoiceRobotMascot)).phase, VoiceAvatarPhase.thinking);
+    expect(tester.widget<HumanAvatarPortrait>(find.byType(HumanAvatarPortrait)).phase, VoiceAvatarPhase.thinking);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Envoyer')).onPressed, isNull);
     await show(VoiceAvatarPhase.speaking);
     expect(find.text('Lecture en cours'), findsOneWidget);
@@ -72,9 +72,38 @@ void main() {
       scrollable: conversationScroll,
     );
     expect(find.text('Réponse documentaire'), findsOneWidget);
-    expect(find.byType(VoiceRobotMascot).hitTestable(), findsOneWidget);
+    expect(find.byType(HumanAvatarPortrait).hitTestable(), findsOneWidget);
     expect(find.text('Brochure EMSI · page 9'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
+  testWidgets('mobile transcript scroll keeps the portrait and voice controls visible', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final controller = TextEditingController();
+    await tester.pumpWidget(MaterialApp(theme: ThemeData.dark(), builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!), home: VoiceAvatarScreen(
+      phase: VoiceAvatarPhase.idle, controller: controller,
+      messages: List.generate(12, (index) => ChatMessage(text: 'Message $index', isUser: false)),
+      voiceSupported: true, onMicrophone: () {}, onStop: () {}, onSend: () {}, onRead: (_) {}, onClose: () {},
+      onAutoSpeakChanged: (_) {}, onContinuousChanged: (_) {},
+    )));
+    await tester.pumpAndSettle();
+    final portrait = find.byType(HumanAvatarPortrait);
+    final microphone = find.text('Dicter');
+    final initialPortrait = tester.getRect(portrait);
+    final initialMicrophone = tester.getRect(microphone);
+    final transcript = find.descendant(of: find.byKey(const ValueKey('avatar-conversation-scroll')), matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(find.text('Message 0'), 150, scrollable: transcript);
+    await tester.pumpAndSettle();
+    expect(find.text('Message 0'), findsOneWidget);
+    expect(tester.getRect(portrait), initialPortrait);
+    expect(tester.getRect(microphone), initialMicrophone);
+    expect(microphone.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
 }

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../widgets/chat_message_bubble.dart';
-import '../theme/app_theme.dart';
 
 enum VoiceAvatarPhase { idle, listening, thinking, speaking, error }
 
@@ -21,6 +20,7 @@ class VoiceAvatarScreen extends StatelessWidget {
     required this.onRead,
     required this.onClose,
     this.error,
+    this.onRetryPlayback,
     this.speaking,
     this.greeting = 'Bonjour !',
     this.audioStarting = false,
@@ -41,6 +41,7 @@ class VoiceAvatarScreen extends StatelessWidget {
   final ValueChanged<ChatMessage> onRead;
   final VoidCallback onClose;
   final String? error;
+  final VoidCallback? onRetryPlayback;
   final ChatMessage? speaking;
   final String greeting;
   final bool audioStarting;
@@ -56,6 +57,14 @@ class VoiceAvatarScreen extends StatelessWidget {
     final listening = phase == VoiceAvatarPhase.listening;
     final playing = phase == VoiceAvatarPhase.speaking;
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final status = switch (phase) {
+      VoiceAvatarPhase.idle => 'Prêt à vous écouter',
+      VoiceAvatarPhase.listening => 'Écoute en cours',
+      VoiceAvatarPhase.thinking => 'Recherche documentaire en cours',
+      VoiceAvatarPhase.speaking => 'Lecture en cours',
+      VoiceAvatarPhase.error => 'Une erreur est survenue',
+    };
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) { if (!didPop) onClose(); },
@@ -67,62 +76,69 @@ class VoiceAvatarScreen extends StatelessWidget {
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: AppTheme.utilityWidth),
+              constraints: const BoxConstraints(maxWidth: 1440),
               child: LayoutBuilder(builder: (context, constraints) {
-                final compact = constraints.maxHeight < 520 || constraints.maxWidth < 420;
-                final status = switch (phase) {
-                  VoiceAvatarPhase.idle => 'Prêt à vous écouter',
-                  VoiceAvatarPhase.listening => 'Écoute en cours',
-                  VoiceAvatarPhase.thinking => 'Recherche documentaire en cours',
-                  VoiceAvatarPhase.speaking => 'Lecture en cours',
-                  VoiceAvatarPhase.error => 'Une erreur est survenue',
-                };
-                final identity = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('EMSI ChatBot', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800, color: theme.colorScheme.primary)),
-                  Text(greeting, style: theme.textTheme.bodyMedium),
-                  Semantics(liveRegion: true, child: Text(audioStarting ? 'Préparation audio…' : status, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
-                  if (!compact) const Text('Assistant documentaire · Mode agentique'),
-                ]);
-                return Column(children: [
-                  Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Card(child: Padding(
-                    padding: const EdgeInsets.all(10), child: Row(children: [
-                      SizedBox(width: compact ? 94 : 160, height: compact ? 94 : 160, child: VoiceRobotMascot(phase: phase)),
-                      const SizedBox(width: 12), Expanded(child: identity),
-                    ]),
-                  ))),
-                  Expanded(child: ListView(key: const ValueKey('avatar-conversation-scroll'), padding: const EdgeInsets.fromLTRB(20, 10, 20, 20), children: [
-                if (error != null) Text(error!, textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error)),
+                final wide = constraints.maxWidth >= 850;
+                final short = constraints.maxHeight < 430;
+                final inset = wide ? 20.0 : 10.0;
+                final transcript = Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 4), child: Text('Conversation', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+                  Expanded(child: ListView.builder(key: const ValueKey('avatar-conversation-scroll'), reverse: true,
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                    itemCount: messages.isEmpty ? 1 : messages.length,
+                    itemBuilder: (context, index) {
+                      if (messages.isEmpty) return Padding(padding: const EdgeInsets.all(12), child: Text('Posez votre question sur la brochure EMSI.', style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)));
+                      final message = messages[messages.length - 1 - index];
+                      return ChatMessageBubble(message: message, speaking: speaking == message,
+                        onRead: authenticated && voiceSupported && !thinking && !message.isUser && !message.isError && (speaking == null || speaking == message) ? () => onRead(message) : null);
+                    },
+                  )),
+                ]));
+                Widget stage({required bool compact}) => _AvatarStage(phase: phase, greeting: greeting, status: audioStarting ? 'Préparation audio…' : status, compact: compact);
+                final controls = Card(child: Padding(padding: const EdgeInsets.all(10), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (error != null) Semantics(liveRegion: true, child: Text(error!, textAlign: TextAlign.center, style: TextStyle(color: colors.error))),
+                if (onRetryPlayback != null) TextButton.icon(
+                  onPressed: onRetryPlayback,
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('Lire la réponse maintenant'),
+                ),
                 if (!voiceSupported) const Text('Audio indisponible sur cette plateforme. Vous pouvez saisir votre question.', textAlign: TextAlign.center),
                 if (authenticated) TextField(
                   controller: controller,
                   enabled: authenticated && !thinking,
-                  minLines: 2,
-                  maxLines: 5,
+                  minLines: 1,
+                  maxLines: 3,
                   style: theme.textTheme.bodyLarge?.copyWith(height: 1.4, color: theme.colorScheme.onSurface),
                   onChanged: (_) { if (listening || audioStarting || continuous) onStop(); },
                   decoration: const InputDecoration(labelText: 'Votre question', hintText: 'Dictez ou saisissez votre question', border: OutlineInputBorder()),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
                 Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
-                  FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.primary, foregroundColor: theme.colorScheme.onPrimary), onPressed: authenticated && voiceSupported && !thinking && !playing && !listening && !audioStarting ? onMicrophone : null, icon: const Icon(Icons.mic), label: const Text('Dicter')),
+                  FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.primary, foregroundColor: theme.colorScheme.onPrimary), onPressed: authenticated && voiceSupported && !thinking && !playing && !listening && !audioStarting ? onMicrophone : null, icon: const Icon(Icons.mic, size: 26), label: const Text('Dicter')),
                   OutlinedButton.icon(style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.primary), onPressed: listening || playing || audioStarting || (thinking && onAutoSpeakChanged != null) || continuous ? onStop : null, icon: const Icon(Icons.stop), label: const Text('Arrêter audio')),
                   ValueListenableBuilder<TextEditingValue>(
                     valueListenable: controller,
                     builder: (context, value, _) => FilledButton.tonalIcon(style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.secondaryContainer, foregroundColor: theme.colorScheme.onSecondaryContainer), onPressed: !authenticated || thinking || value.text.trim().isEmpty ? null : onSend, icon: const Icon(Icons.send), label: const Text('Envoyer')),
                   ),
                 ]),
-                if (onAutoSpeakChanged != null) SwitchListTile.adaptive(value: autoSpeak, onChanged: authenticated && voiceSupported ? onAutoSpeakChanged : null, title: const Text('Lire automatiquement les réponses'), contentPadding: EdgeInsets.zero),
-                if (onContinuousChanged != null) SwitchListTile.adaptive(value: continuous, onChanged: authenticated && voiceSupported && (!thinking || continuous) ? onContinuousChanged : null, title: const Text('Conversation continue'), subtitle: const Text('Envoie la dictée terminée et réécoute après la réponse. Arrêter audio désactive ce mode.'), contentPadding: EdgeInsets.zero),
-                const SizedBox(height: 24),
-                if (messages.isNotEmpty) Text('Conversation', style: theme.textTheme.titleMedium),
-                for (final message in messages.reversed)
-                  ChatMessageBubble(
-                    message: message,
-                    speaking: speaking == message,
-                    onRead: authenticated && voiceSupported && !thinking && !message.isUser && !message.isError && (speaking == null || speaking == message) ? () => onRead(message) : null,
-                  ),
-              ])),
-                ]);
+                if (onAutoSpeakChanged != null || onContinuousChanged != null) Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 4, children: [
+                  if (onContinuousChanged != null) Tooltip(message: 'Envoie la dictée terminée et réécoute après la réponse. Arrêter audio désactive ce mode.', child: FilterChip(label: const Text('Conversation continue'), selected: continuous, onSelected: authenticated && voiceSupported && (!thinking || continuous) ? onContinuousChanged : null)),
+                  if (onAutoSpeakChanged != null) FilterChip(label: const Text('Lire automatiquement les réponses'), selected: autoSpeak, onSelected: authenticated && voiceSupported ? onAutoSpeakChanged : null),
+                ]),
+                ])));
+                return Padding(padding: EdgeInsets.all(inset), child: Column(children: [
+                  Expanded(child: LayoutBuilder(builder: (context, area) {
+                    if (wide) {
+                      return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        Expanded(flex: 4, child: stage(compact: area.maxHeight < 180)), const SizedBox(width: 16), Expanded(flex: 6, child: transcript),
+                      ]);
+                    }
+                    final stageHeight = math.min(area.maxHeight * (short ? 0.48 : 0.54), short ? 112.0 : 340.0);
+                    return Column(children: [SizedBox(height: stageHeight, width: double.infinity, child: stage(compact: stageHeight < 180)), const SizedBox(height: 8), Expanded(child: transcript)]);
+                  })),
+                  const SizedBox(height: 8),
+                  ConstrainedBox(constraints: BoxConstraints(maxHeight: constraints.maxHeight * (short ? 0.47 : 0.40)), child: SingleChildScrollView(child: controls)),
+                ]));
               }),
             ),
           ),
@@ -130,6 +146,210 @@ class VoiceAvatarScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _AvatarStage extends StatelessWidget {
+  const _AvatarStage({required this.phase, required this.greeting, required this.status, required this.compact});
+  final VoiceAvatarPhase phase;
+  final String greeting;
+  final String status;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final identity = Column(mainAxisSize: MainAxisSize.min, children: [
+      Text('EMSI ChatBot', textAlign: TextAlign.center, style: theme.textTheme.titleLarge?.copyWith(color: colors.primary, fontWeight: FontWeight.w800)),
+      if (!compact) Text(greeting, textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+    ]);
+    final statusBadge = Semantics(liveRegion: true, child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(color: phase == VoiceAvatarPhase.error ? colors.errorContainer : colors.primaryContainer, borderRadius: BorderRadius.circular(24)),
+      child: Text(status, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, color: phase == VoiceAvatarPhase.error ? colors.onErrorContainer : colors.onPrimaryContainer)),
+    ));
+    return Card(clipBehavior: Clip.antiAlias, child: DecoratedBox(
+      decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [colors.surface, colors.primaryContainer.withValues(alpha: 0.65)])),
+      child: compact ? Row(children: [
+        Expanded(flex: 2, child: HumanAvatarPortrait(phase: phase)),
+        Expanded(flex: 3, child: Padding(padding: const EdgeInsets.all(4), child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [identity, statusBadge])))),
+      ]) : Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 8), child: Column(children: [
+        identity,
+        Expanded(child: HumanAvatarPortrait(phase: phase)),
+        const SizedBox(height: 4), statusBadge,
+      ])),
+    ));
+  }
+}
+
+enum HumanAvatarFrame {
+  idle, blinking, listening, thinking, speakingClosed, speakingHalf, speakingOpen, error;
+
+  String get asset => 'assets/avatar/${switch (this) {
+    HumanAvatarFrame.speakingClosed => 'speaking_closed',
+    HumanAvatarFrame.speakingHalf => 'speaking_half',
+    HumanAvatarFrame.speakingOpen => 'speaking_open',
+    _ => name,
+  }}.png';
+}
+
+HumanAvatarFrame humanAvatarFrame(VoiceAvatarPhase phase, double progress, {required bool reducedMotion}) => switch (phase) {
+  VoiceAvatarPhase.idle => !reducedMotion && progress > 0.82 && progress < 0.88 ? HumanAvatarFrame.blinking : HumanAvatarFrame.idle,
+  VoiceAvatarPhase.listening => HumanAvatarFrame.listening,
+  VoiceAvatarPhase.thinking => HumanAvatarFrame.thinking,
+  VoiceAvatarPhase.speaking => reducedMotion ? HumanAvatarFrame.speakingClosed : const [HumanAvatarFrame.speakingClosed, HumanAvatarFrame.speakingHalf, HumanAvatarFrame.speakingOpen, HumanAvatarFrame.speakingHalf][(progress * 24).floor() % 4],
+  VoiceAvatarPhase.error => HumanAvatarFrame.error,
+};
+
+class HumanAvatarPortrait extends StatefulWidget {
+  const HumanAvatarPortrait({super.key, required this.phase, this.imageProvider});
+  final VoiceAvatarPhase phase;
+  final ImageProvider<Object> Function(String asset)? imageProvider;
+
+  @override
+  State<HumanAvatarPortrait> createState() => _HumanAvatarPortraitState();
+}
+
+class _HumanAvatarPortraitState extends State<HumanAvatarPortrait> with SingleTickerProviderStateMixin {
+  late final AnimationController _motion = AnimationController(vsync: this, duration: const Duration(seconds: 4));
+  final _frames = <HumanAvatarFrame, ImageInfo>{};
+  final _subscriptions = <(ImageStream, ImageStreamListener)>[];
+  bool _loadingStarted = false;
+  bool _failed = false;
+  bool _reducedMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reducedMotion = MediaQuery.disableAnimationsOf(context);
+    _syncAnimation();
+    if (!_loadingStarted) {
+      _loadingStarted = true;
+      _precacheFrames(createLocalImageConfiguration(context));
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant HumanAvatarPortrait oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.phase != widget.phase) {
+      if (widget.phase == VoiceAvatarPhase.speaking) _motion.value = 0;
+      _syncAnimation();
+    }
+  }
+
+  void _syncAnimation() {
+    if (_failed || _reducedMotion || widget.phase == VoiceAvatarPhase.error) {
+      _motion.stop();
+      _motion.value = 0;
+    } else if (!_motion.isAnimating) {
+      _motion.repeat();
+    }
+  }
+
+  // Resolve all frames into Flutter's image cache and retain their decoded
+  // handles until disposal so a frame transition never waits on decoding.
+  void _precacheFrames(ImageConfiguration configuration) {
+    for (final frame in HumanAvatarFrame.values) {
+      if (_failed) break;
+      try {
+        final provider = widget.imageProvider?.call(frame.asset) ?? ResizeImage(AssetImage(frame.asset), width: 900);
+        final stream = provider.resolve(configuration);
+        final listener = ImageStreamListener((info, synchronousCall) {
+          if (!mounted || _failed) { info.dispose(); return; }
+          _frames.remove(frame)?.dispose();
+          _frames[frame] = info;
+          if (_frames.length == HumanAvatarFrame.values.length) {
+            _motion.value = 0;
+            _syncAnimation();
+            setState(() {});
+          }
+        }, onError: (error, stackTrace) => _failPrecache());
+        _subscriptions.add((stream, listener));
+        stream.addListener(listener);
+      } catch (_) {
+        _failPrecache();
+      }
+    }
+  }
+
+  void _failPrecache() {
+    if (mounted && !_failed) {
+      setState(() => _failed = true);
+      _motion.stop();
+      _releaseFrames();
+    }
+  }
+
+  void _releaseFrames() {
+    for (final (stream, listener) in _subscriptions) { stream.removeListener(listener); }
+    _subscriptions.clear();
+    for (final info in _frames.values) { info.dispose(); }
+    _frames.clear();
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    _releaseFrames();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed || _frames.length != HumanAvatarFrame.values.length) {
+      return VoiceRobotMascot(phase: widget.phase);
+    }
+    final accent = Theme.of(context).colorScheme.primary;
+    return ExcludeSemantics(child: RepaintBoundary(child: AnimatedBuilder(animation: _motion, builder: (context, _) {
+      final progress = _reducedMotion ? 0.0 : _motion.value;
+      final frame = humanAvatarFrame(widget.phase, progress, reducedMotion: _reducedMotion);
+      final breath = widget.phase == VoiceAvatarPhase.idle && !_reducedMotion ? 1 + 0.007 * math.sin(progress * math.pi * 2) : 1.0;
+      return Stack(fit: StackFit.expand, children: [
+        CustomPaint(painter: _AvatarHaloPainter(widget.phase, progress, accent)),
+        ClipRect(child: Transform.scale(scale: breath, alignment: Alignment.bottomCenter, child: RawImage(
+          key: const ValueKey('human-avatar-frame'), debugImageLabel: frame.asset, image: _frames[frame]!.image, fit: BoxFit.contain, alignment: Alignment.bottomCenter, filterQuality: FilterQuality.medium,
+        ))),
+      ]);
+    })));
+  }
+}
+
+class _AvatarHaloPainter extends CustomPainter {
+  const _AvatarHaloPainter(this.phase, this.time, this.color);
+  final VoiceAvatarPhase phase;
+  final double time;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final radius = math.min(size.width, size.height) * 0.42;
+    if (radius <= 0) return;
+    final center = Offset(size.width / 2, size.height * 0.47);
+    final glow = Rect.fromCircle(center: center, radius: radius * 1.12);
+    canvas.drawCircle(center, radius * 1.12, Paint()..shader = RadialGradient(colors: [color.withValues(alpha: 0.46), color.withValues(alpha: 0.18), color.withValues(alpha: 0.0)]).createShader(glow));
+    for (var i = 0; i < 2; i++) {
+      canvas.drawCircle(center, radius * (0.93 + i * 0.09), Paint()..color = color.withValues(alpha: 0.24)..style = PaintingStyle.stroke..strokeWidth = 2);
+    }
+    if (phase == VoiceAvatarPhase.listening) {
+      final line = Paint()..color = color.withValues(alpha: 0.75)..strokeCap = StrokeCap.round..strokeWidth = math.max(2.0, radius * 0.025);
+      for (final side in [-1.0, 1.0]) {
+        for (var bar = 0; bar < 5; bar++) {
+          final x = center.dx + side * radius * (0.80 + bar * 0.075);
+          final height = radius * (0.09 + 0.1 * (1 + math.sin(time * 4 * math.pi + bar)));
+          canvas.drawLine(Offset(x, center.dy - height / 2), Offset(x, center.dy + height / 2), line);
+        }
+      }
+    }
+    if (phase == VoiceAvatarPhase.thinking) {
+      for (var i = 0; i < 3; i++) {
+        canvas.drawCircle(Offset(center.dx + radius * (0.70 + i * 0.11), center.dy - radius * 0.8), math.max(2.0, radius * 0.035), Paint()..color = color.withValues(alpha: (time * 8).floor() % 3 == i ? 1 : 0.3));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AvatarHaloPainter oldDelegate) => oldDelegate.phase != phase || oldDelegate.time != time || oldDelegate.color != color;
 }
 
 class VoiceRobotMascot extends StatefulWidget {
