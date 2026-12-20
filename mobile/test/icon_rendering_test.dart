@@ -11,6 +11,15 @@ void main() {
     expect(File('${root}pubspec.yaml').readAsStringSync(), contains('uses-material-design: true'));
     expect(File('${root}Dockerfile').readAsStringSync(), contains('flutter build web --release --no-tree-shake-icons'));
     final config = File('${root}docker/nginx-spa.conf').readAsStringSync();
+    final materialFontLocation = RegExp(
+      r'location\s*=\s*/assets/fonts/MaterialIcons-Regular\.otf\s*\{\s*types\s*\{[^}]*\}[^}]*\}',
+      dotAll: true,
+    ).firstMatch(config)?.group(0);
+    expect(materialFontLocation, isNotNull);
+    expect(materialFontLocation, contains('font/otf otf;'));
+    expect(materialFontLocation, contains('default_type font/otf;'));
+    expect(materialFontLocation, contains('try_files \$uri =404;'));
+    expect(materialFontLocation, contains('Cache-Control "no-cache"'));
     expect(config, contains('location ^~ /assets/'));
     expect(config, contains('try_files \$uri =404;'));
     expect(config, contains('Cache-Control "no-cache"'));
@@ -35,6 +44,15 @@ void main() {
         final button = tester.widget<IconButton>(target);
         expect((button.icon as Icon).icon, glyph);
         expect(glyph.fontFamily, 'MaterialIcons');
+        final renderedGlyph = find.descendant(
+          of: target,
+          matching: find.byWidgetPredicate((widget) => widget is RichText &&
+              widget.text.toPlainText() == String.fromCharCode(glyph.codePoint)),
+        );
+        expect(renderedGlyph, findsOneWidget);
+        final span = tester.widget<RichText>(renderedGlyph).text as TextSpan;
+        expect(span.style!.fontFamily, 'MaterialIcons');
+        expect(span.style!.color!.a, greaterThan(0));
         expect(button.style!.foregroundColor!.resolve({}), theme.colorScheme.onSecondaryContainer);
         expect(button.style!.backgroundColor!.resolve({}), theme.colorScheme.secondaryContainer);
         expect(target.hitTestable(), findsOneWidget);
