@@ -38,7 +38,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
       Text(campus.name, style: Theme.of(context).textTheme.titleLarge),
       Text('${campus.address}, ${campus.city}, Maroc'),
       const Text('Adresse documentée — Brochure EMSI, p. 39'),
-      Text(campus.verifiedPosition == null ? 'Coordonnées non vérifiées — confirmez la destination dans Google Maps.' : 'Coordonnées vérifiées'),
+      Text(campus.verifiedPosition == null ? 'Coordonnées non vérifiées — confirmez la destination dans Google Maps.' : 'Coordonnées vérifiées sur la carte officielle EMSI.'),
       if (distance != null) Text('${distance.toStringAsFixed(1)} km à vol d’oiseau'),
       if (campus.verifiedPosition != null) OutlinedButton.icon(onPressed: () { Navigator.of(context).pop(); _map.move(campus.verifiedPosition!, 15); }, icon: const Icon(Icons.location_on), label: const Text('Voir sur la carte')),
       FilledButton.icon(onPressed: () => _open(campus.directions), icon: const Icon(Icons.directions), label: const Text('Itinéraire Google Maps')),
@@ -190,8 +190,7 @@ class _CampusMapScreenState extends State<CampusMapScreen> {
                                 size: 32,
                               ),
                             ),
-                          for (final campus in campuses)
-                            if (campus.verifiedPosition != null)
+                          for (final campus in verifiedMarkerCampuses(campuses))
                               Marker(
                                 point: campus.verifiedPosition!,
                                 width: 48, height: 48,

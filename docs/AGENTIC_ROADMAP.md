@@ -225,6 +225,12 @@ Manual browser validation after a single authorized frontend refresh: in Chrome 
 
 The initial viewport centers approximately on Morocco; its center is solely a map viewing coordinate. Search matches campus name, address and city with accent-insensitive matching, alongside city filters. Zoom and recenter controls use the existing map controller and current screen-local position. Verified markers open campus details; all documented addresses remain available in the list and details with external Google Maps directions. Distance ordering uses verified coordinates only, placing unknown distances after known distances; without GPS the list is alphabetical. The nearest result respects active filters. OpenStreetMap attribution and explicit foreground location permission remain intact. No campus coordinates were added. Focused filter and sorting tests plus device/browser interaction checks remain pending.
 
+### Mission 46.3 official campus coordinates
+
+All 18 existing documented campus locations were matched on 2026-12-20 to the school's public campus-selector coordinates and corresponding address cards. See [campus verification](CAMPUS_GEOLOCATION.md) for the exact pins, source URLs, reproducible selectors, and address variations. Verified pins now drive the existing markers, distance sorting, nearest-campus and coordinate directions; null positions continue to use the address-only fallback. GPS remains screen-local. Focused regression tests and manual browser/device checks are pending.
+
+Distance precision correction: latlong2 `Distance()` rounds converted kilometres to integers by default. Distinct nearby pins can therefore tie at zero, causing the first candidate to win. The model now uses `Distance(roundResult: false)` for nearest-campus and sorting calculations; UI formatting remains at one decimal. All verified coordinates and identity assertions are preserved, with an additional regression for Casablanca Centre 1 and Centre 2. Tests remain pending.
+
 ## Deployment and rollback
 
 Keep Compose as the initial deployment. Use one heavy-work runner on the host to retain model exclusivity, with deadlines and backpressure. Before enabling extra API workers or replicas on the same host, enforce a shared scheduler or isolate the heavy runner. Stage with test Supabase/Groq configuration and a verified Qdrant backup, and pin deployable images and dependency versions when implementation begins.
