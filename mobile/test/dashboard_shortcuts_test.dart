@@ -25,6 +25,12 @@ void main() {
       onCamera: () => calls.add('Caméra'), onCampusMap: () => calls.add('Carte des campus'),
       onConnectivity: () => calls.add('Bluetooth BLE'), onNfc: () => calls.add('NFC'),
     ))));
+    final dashboard = tester.widget<ListView>(find.descendant(of: find.byType(PersonalDashboard), matching: find.byType(ListView)));
+    final children = dashboard.childrenDelegate as SliverChildListDelegate;
+    final shortcutIndex = children.children.indexWhere((widget) => widget is Text && widget.data == 'Accès rapide');
+    final historyIndex = children.children.indexWhere((widget) => widget is LayoutBuilder && children.children.indexOf(widget) > shortcutIndex + 2);
+    expect(shortcutIndex, greaterThanOrEqualTo(0));
+    expect(historyIndex, greaterThan(shortcutIndex));
     final dashboardScroll = find.descendant(
       of: find.byType(PersonalDashboard),
       matching: find.byType(Scrollable),

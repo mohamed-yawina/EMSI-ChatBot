@@ -51,11 +51,11 @@ class PersonalDashboard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(24, 30, 24, 36),
           children: [
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(gradient: AppTheme.brandGradient, borderRadius: BorderRadius.circular(24)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [const EmsiBrandMark(size: 42), const SizedBox(width: 12), Expanded(child: Text('Votre espace EMSI', style: theme.textTheme.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)))]),
-            const SizedBox(height: 12),
+            const SizedBox(height: 6),
             Text(emsiGreeting(displayName: displayName, email: email), style: theme.textTheme.headlineSmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
             const SizedBox(height: 3),
             Text(
@@ -75,7 +75,7 @@ class PersonalDashboard extends StatelessWidget {
                 color: Colors.white,
               ),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerLeft,
               child: FilledButton.icon(
@@ -168,6 +168,32 @@ class PersonalDashboard extends StatelessWidget {
                   );
                 },
               ),
+            if (onVoiceAvatar != null || onCampusMap != null || onConnectivity != null || onCamera != null || onNfc != null) ...[
+              const SizedBox(height: 28),
+              Text('Accès rapide', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+              LayoutBuilder(builder: (context, constraints) {
+                final columns = constraints.maxWidth >= 720 ? 3 : constraints.maxWidth >= 440 ? 2 : 1;
+                final width = (constraints.maxWidth - 12 * (columns - 1)) / columns;
+                return Wrap(spacing: 12, runSpacing: 12, children: [
+                  for (final item in [
+                    ('Assistant IA', 'Nouvelle conversation', Icons.chat_bubble_outline, isLoading ? null : onNewConversation),
+                    ('Assistant vocal', 'Dicter une question', Icons.mic, onVoiceAvatar),
+                    ('Caméra', 'Interroger une image', Icons.photo_camera, onCamera),
+                    ('Carte des campus', 'Localisation et itinéraires', Icons.map, onCampusMap),
+                    ('Bluetooth BLE', 'Rechercher des appareils', Icons.bluetooth, onConnectivity),
+                    ('NFC', 'Lire un tag', Icons.nfc, onNfc),
+                  ])
+                    if (item.$4 != null)
+                      SizedBox(width: width, child: Card(child: ListTile(
+                        key: ValueKey('dashboard-shortcut-${item.$1}'),
+                        leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: colors.primaryContainer, borderRadius: BorderRadius.circular(10)), child: Icon(item.$3, color: colors.onPrimaryContainer)),
+                        title: Text(item.$1), subtitle: Text(item.$2),
+                        trailing: const Icon(Icons.arrow_forward_rounded), onTap: item.$4,
+                      ))),
+                ]);
+              }),
+            ],
             const SizedBox(height: 28),
             LayoutBuilder(
               builder: (context, constraints) {
@@ -200,7 +226,7 @@ class PersonalDashboard extends StatelessWidget {
             if (recentConversations.isEmpty && !isLoading)
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(16),
                   child: Text(
                     'Vos conversations enregistrées apparaîtront ici.',
                     style: theme.textTheme.bodyMedium?.copyWith(
@@ -237,32 +263,6 @@ class PersonalDashboard extends StatelessWidget {
                     onTap: () => onOpenConversation(conversation),
                   ),
                 ),
-            if (onVoiceAvatar != null || onCampusMap != null || onConnectivity != null || onCamera != null || onNfc != null) ...[
-              const SizedBox(height: 28),
-              Text('Accès rapide', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
-              LayoutBuilder(builder: (context, constraints) {
-                final columns = constraints.maxWidth >= 720 ? 3 : constraints.maxWidth >= 440 ? 2 : 1;
-                final width = (constraints.maxWidth - 12 * (columns - 1)) / columns;
-                return Wrap(spacing: 12, runSpacing: 12, children: [
-                  for (final item in [
-                    ('Assistant IA', 'Nouvelle conversation', Icons.chat_bubble_outline, isLoading ? null : onNewConversation),
-                    ('Assistant vocal', 'Dicter une question', Icons.mic, onVoiceAvatar),
-                    ('Caméra', 'Interroger une image', Icons.photo_camera, onCamera),
-                    ('Carte des campus', 'Localisation et itinéraires', Icons.map, onCampusMap),
-                    ('Bluetooth BLE', 'Rechercher des appareils', Icons.bluetooth, onConnectivity),
-                    ('NFC', 'Lire un tag', Icons.nfc, onNfc),
-                  ])
-                    if (item.$4 != null)
-                      SizedBox(width: width, child: Card(child: ListTile(
-                        key: ValueKey('dashboard-shortcut-${item.$1}'),
-                        leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: colors.primaryContainer, borderRadius: BorderRadius.circular(10)), child: Icon(item.$3, color: colors.onPrimaryContainer)),
-                        title: Text(item.$1), subtitle: Text(item.$2),
-                        trailing: const Icon(Icons.arrow_forward_rounded), onTap: item.$4,
-                      ))),
-                ]);
-              }),
-            ],
           ],
         ),
       ),

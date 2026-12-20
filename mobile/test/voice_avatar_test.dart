@@ -36,6 +36,7 @@ void main() {
     expect(sent, 1);
     await show(VoiceAvatarPhase.thinking);
     expect(find.text('Recherche documentaire en cours'), findsOneWidget);
+    expect(find.byIcon(Icons.hourglass_top), findsOneWidget);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Envoyer')).onPressed, isNull);
     await show(VoiceAvatarPhase.speaking);
     expect(find.text('Lecture en cours'), findsOneWidget);

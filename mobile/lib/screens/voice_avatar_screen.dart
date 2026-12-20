@@ -63,13 +63,13 @@ class VoiceAvatarScreen extends StatelessWidget {
                 const SizedBox(height: 12),
                 Card(child: Padding(padding: const EdgeInsets.all(AppTheme.space), child: Column(children: [
                 VoiceAvatarOrb(phase: phase),
-                Text(switch (phase) {
+                Semantics(liveRegion: true, child: Text(switch (phase) {
                   VoiceAvatarPhase.idle => 'Prêt à vous écouter',
                   VoiceAvatarPhase.listening => 'Écoute en cours',
                   VoiceAvatarPhase.thinking => 'Recherche documentaire en cours',
                   VoiceAvatarPhase.speaking => 'Lecture en cours',
                   VoiceAvatarPhase.error => 'Une erreur est survenue',
-                }, textAlign: TextAlign.center, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+                }, textAlign: TextAlign.center, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700))),
                 ]))),
                 if (error != null) Text(error!, textAlign: TextAlign.center, style: TextStyle(color: theme.colorScheme.error)),
                 if (!voiceSupported) const Text('Audio indisponible sur cette plateforme. Vous pouvez saisir votre question.', textAlign: TextAlign.center),
@@ -79,16 +79,17 @@ class VoiceAvatarScreen extends StatelessWidget {
                   enabled: !thinking,
                   minLines: 2,
                   maxLines: 5,
+                  style: theme.textTheme.bodyLarge?.copyWith(height: 1.4, color: theme.colorScheme.onSurface),
                   onChanged: (_) { if (listening) onStop(); },
                   decoration: const InputDecoration(labelText: 'Votre question', hintText: 'Dictez ou saisissez votre question', border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 12),
                 Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
-                  FilledButton.icon(onPressed: voiceSupported && !thinking && !playing && !listening ? onMicrophone : null, icon: const Icon(Icons.mic), label: const Text('Dicter')),
-                  OutlinedButton.icon(onPressed: listening || playing ? onStop : null, icon: const Icon(Icons.stop), label: const Text('Arrêter audio')),
+                  FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.primary, foregroundColor: theme.colorScheme.onPrimary), onPressed: voiceSupported && !thinking && !playing && !listening ? onMicrophone : null, icon: const Icon(Icons.mic), label: const Text('Dicter')),
+                  OutlinedButton.icon(style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.primary), onPressed: listening || playing ? onStop : null, icon: const Icon(Icons.stop), label: const Text('Arrêter audio')),
                   ValueListenableBuilder<TextEditingValue>(
                     valueListenable: controller,
-                    builder: (context, value, _) => FilledButton.tonalIcon(onPressed: thinking || value.text.trim().isEmpty ? null : onSend, icon: const Icon(Icons.send), label: const Text('Envoyer')),
+                    builder: (context, value, _) => FilledButton.tonalIcon(style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.secondaryContainer, foregroundColor: theme.colorScheme.onSecondaryContainer), onPressed: thinking || value.text.trim().isEmpty ? null : onSend, icon: const Icon(Icons.send), label: const Text('Envoyer')),
                   ),
                 ]),
                 const SizedBox(height: 24),
@@ -141,13 +142,14 @@ class _VoiceAvatarOrbState extends State<VoiceAvatarOrb> with SingleTickerProvid
     final (color, background, foreground, icon, strength) = switch (widget.phase) {
       VoiceAvatarPhase.idle => (colors.primary, colors.primaryContainer, colors.onPrimaryContainer, Icons.auto_awesome, 0.035),
       VoiceAvatarPhase.listening => (colors.tertiary, colors.tertiaryContainer, colors.onTertiaryContainer, Icons.mic, 0.12),
-      VoiceAvatarPhase.thinking => (colors.secondary, colors.secondaryContainer, colors.onSecondaryContainer, Icons.auto_awesome, 0.07),
+      VoiceAvatarPhase.thinking => (colors.secondary, colors.secondaryContainer, colors.onSecondaryContainer, Icons.hourglass_top, 0.07),
       VoiceAvatarPhase.speaking => (colors.primary, colors.primaryContainer, colors.onPrimaryContainer, Icons.graphic_eq, 0.15),
       VoiceAvatarPhase.error => (colors.error, colors.errorContainer, colors.onErrorContainer, Icons.error_outline, 0.0),
     };
     return SizedBox(height: 190, child: Center(
       child: AnimatedBuilder(animation: _pulse, builder: (context, _) {
-        final wave = (1 + math.sin(_pulse.value * math.pi * 2)) / 2;
+        final speed = switch (widget.phase) { VoiceAvatarPhase.listening => 2, VoiceAvatarPhase.speaking => 3, _ => 1 };
+        final wave = (1 + math.sin(_pulse.value * math.pi * 2 * speed)) / 2;
         return Stack(alignment: Alignment.center, children: [
           for (var i = 0; i < 3; i++)
             Container(width: 125 + i * 20 + wave * strength * 100, height: 125 + i * 20 + wave * strength * 100,
@@ -155,9 +157,11 @@ class _VoiceAvatarOrbState extends State<VoiceAvatarOrb> with SingleTickerProvid
           Transform.scale(scale: 1 + wave * strength, child: Container(
             width: 120, height: 120,
             decoration: BoxDecoration(shape: BoxShape.circle,
+              gradient: widget.phase == VoiceAvatarPhase.error ? null : const RadialGradient(center: Alignment(-0.5, -0.55), radius: 1.1, colors: [Color(0xFF16875B), Color(0xFF075C3D), Color(0xFF042D20)]),
               color: background,
+              border: Border.all(color: color.withValues(alpha: 0.8), width: 2),
               boxShadow: [BoxShadow(color: color.withValues(alpha: 0.38), blurRadius: 32, spreadRadius: 3)]),
-            child: Icon(icon, size: 48, color: foreground),
+            child: Icon(icon, size: 48, color: widget.phase == VoiceAvatarPhase.error ? foreground : Colors.white),
           )),
         ]);
       }),

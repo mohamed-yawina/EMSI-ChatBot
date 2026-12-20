@@ -216,8 +216,16 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
   Widget build(BuildContext context) {
     final devices = _devices.values.toList()
       ..sort((a, b) => b.rssi.compareTo(a.rssi));
+    final colors = Theme.of(context).colorScheme;
+    final availability = Chip(
+      avatar: Icon(_supported ? Icons.smartphone : Icons.info_outline, color: _supported ? colors.onPrimaryContainer : colors.onSurfaceVariant),
+      backgroundColor: _supported ? colors.primaryContainer : colors.surfaceContainerLow,
+      label: Text(_supported ? 'Android · À vérifier' : 'Plateforme non compatible', style: TextStyle(color: _supported ? colors.onPrimaryContainer : colors.onSurfaceVariant)),
+    );
     final blePanel = EmsiSectionCard(title: 'Bluetooth Low Energy', icon: Icons.bluetooth, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          availability,
           Text(_supported ? _bleStatus : 'Non pris en charge'),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -248,7 +256,9 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
             ),
           ]));
     final nfcPanel = EmsiSectionCard(title: 'NFC / NDEF', icon: Icons.nfc, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          availability,
           Text(_supported ? _nfcStatus : 'Non pris en charge'),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -271,6 +281,7 @@ class _ConnectivityScreenState extends State<ConnectivityScreen>
               ),
             ],
           ),
+          const SizedBox(height: 12),
           const Text(
             'Lecture seule. Les contenus des tags sont affichés comme texte non vérifié.',
           ),

@@ -1074,8 +1074,13 @@ class ChatComposer extends StatelessWidget {
                 builder: (context, constraints) {
                   final compact =
                       constraints.maxWidth < (showCamera ? 500 : 400);
+                  final attachmentStyle = IconButton.styleFrom(
+                    backgroundColor: colors.secondaryContainer,
+                    foregroundColor: colors.onSecondaryContainer,
+                  );
                   final micButton = IconButton.filledTonal(
                     key: const ValueKey('voice-microphone'),
+                    style: attachmentStyle,
                     tooltip: onMicrophone == null
                         ? 'Microphone indisponible sur cette plateforme'
                         : listening
@@ -1093,12 +1098,13 @@ class ChatComposer extends StatelessWidget {
                               semanticsLabel: 'Écoute en cours',
                             ),
                           )
-                        : const Icon(Icons.mic_none_rounded),
+                        : const Icon(Icons.mic),
                   );
                   final imageButton = Tooltip(
                     message: 'Joindre une image JPEG, PNG ou WebP (5 Mo max.)',
                     child: IconButton.filledTonal(
                       key: const ValueKey('attach-image-button'),
+                      style: attachmentStyle,
                       onPressed: isLoading || isPickingImage
                           ? null
                           : onPickImage,
@@ -1108,18 +1114,19 @@ class ChatComposer extends StatelessWidget {
                               height: 19,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.add_photo_alternate_outlined),
+                          : const Icon(Icons.add_photo_alternate),
                     ),
                   );
                   final cameraButton = IconButton.filledTonal(
                     key: const ValueKey('capture-image-button'),
+                    style: attachmentStyle,
                     tooltip: onCaptureImage == null
                         ? 'Appareil photo indisponible sur cette plateforme'
                         : 'Prendre une photo',
                     onPressed: isLoading || isPickingImage
                         ? null
                         : onCaptureImage,
-                    icon: const Icon(Icons.photo_camera_outlined),
+                    icon: const Icon(Icons.photo_camera),
                   );
                   return Column(
                     mainAxisSize: MainAxisSize.min,
@@ -1236,6 +1243,8 @@ class ChatComposer extends StatelessWidget {
                                     ? null
                                     : onSend,
                                 style: FilledButton.styleFrom(
+                                  backgroundColor: colors.primary,
+                                  foregroundColor: colors.onPrimary,
                                   padding: EdgeInsets.zero,
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(16),
