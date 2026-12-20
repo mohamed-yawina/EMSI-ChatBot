@@ -36,14 +36,12 @@ class FakeNativePicker extends ImagePicker {
 }
 
 class FakeCamera implements ChatImagePicker {
-  @override
-  bool get supportsCamera => true;
   final calls = <ChatImageSource>[];
   final results = <Object?>[];
   @override
-  Future<SelectedChatImage?> pickImage({
-    ChatImageSource source = ChatImageSource.gallery,
-  }) async {
+  Future<SelectedChatImage?> pickImage() => _pick(ChatImageSource.gallery);
+  Future<SelectedChatImage?> capture(BuildContext context) => _pick(ChatImageSource.camera);
+  Future<SelectedChatImage?> _pick(ChatImageSource source) async {
     calls.add(source);
     final result = results.removeAt(0);
     if (result is PlatformException) throw result;
@@ -75,6 +73,7 @@ Future<void> openChat(
         conversationRepository: FakeConversationRepository(),
         accessTokenProvider: () => 'test-token',
         imagePicker: picker,
+        cameraCapture: picker.capture,
       ),
     ),
   );
@@ -85,15 +84,14 @@ Future<void> openChat(
 
 void main() {
   test(
-    'native camera and gallery select source and enforce size and format',
+    'gallery selects only gallery and both attachment sources enforce size and format',
     () async {
       final native = FakeNativePicker()
         ..result = XFile.fromData(png, name: 'photo.png');
       final picker = PlatformChatImagePicker(picker: native);
-      final camera = await picker.pickImage(source: ChatImageSource.camera);
-      expect(native.chosen, ImageSource.camera);
-      expect(native.width, 2048);
-      expect(camera!.source, ChatImageSource.camera);
+      final camera = await validateChatImage(native.result!, source: ChatImageSource.camera);
+      expect(native.chosen, isNull);
+      expect(camera.source, ChatImageSource.camera);
       expect(camera.mimeType, 'image/png');
       await picker.pickImage();
       expect(native.chosen, ImageSource.gallery);
@@ -103,11 +101,13 @@ void main() {
         name: 'big.jpg',
       );
       await expectLater(picker.pickImage(), throwsFormatException);
+      await expectLater(validateChatImage(native.result!, source: ChatImageSource.camera), throwsFormatException);
       native.result = XFile.fromData(
         Uint8List.fromList([1, 2, 3]),
         name: 'fake.png',
       );
       await expectLater(picker.pickImage(), throwsFormatException);
+      await expectLater(validateChatImage(native.result!, source: ChatImageSource.camera), throwsFormatException);
       native.result = null;
       expect(await picker.pickImage(), isNull);
     },

@@ -19,6 +19,7 @@ import '../widgets/personal_dashboard.dart';
 import 'campus_map_screen.dart';
 import 'connectivity_screen.dart';
 import 'voice_avatar_screen.dart';
+import 'live_camera_screen.dart';
 import '../theme/app_theme.dart';
 import '../widgets/emsi_brand.dart';
 
@@ -33,6 +34,7 @@ class ChatScreen extends StatefulWidget {
     this.conversationRepository,
     this.accessTokenProvider,
     this.imagePicker,
+    this.cameraCapture,
     this.voiceService,
     this.themeMode = ThemeMode.light,
     this.onThemeModeChanged,
@@ -46,6 +48,7 @@ class ChatScreen extends StatefulWidget {
   final ConversationRepository? conversationRepository;
   final String? Function()? accessTokenProvider;
   final ChatImagePicker? imagePicker;
+  final ChatCameraCapture? cameraCapture;
   final ChatVoiceService? voiceService;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
@@ -576,14 +579,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _stopVoice();
     final conversation = _activeConversationId;
     final userId = widget.supabaseClient?.auth.currentUser?.id;
+    bool stillAuthorized() => mounted && _activeConversationId == conversation &&
+        _accessToken?.isNotEmpty == true &&
+        widget.supabaseClient?.auth.currentUser?.id == userId &&
+        (userId != null || _accessToken == token);
     setState(() => _isPickingImage = true);
     try {
-      final image = await _imagePicker.pickImage(source: source);
+      final image = source == ChatImageSource.camera
+          ? await (widget.cameraCapture?.call(context) ?? openLiveCamera(context,
+              isAuthorized: stillAuthorized, sessionChanges: widget.supabaseClient?.auth.onAuthStateChange))
+          : await _imagePicker.pickImage();
       if (!mounted || image == null) return;
-      if (_activeConversationId != conversation ||
-          _accessToken?.isNotEmpty != true ||
-          widget.supabaseClient?.auth.currentUser?.id != userId ||
-          (userId == null && _accessToken != token)) {
+      if (!stillAuthorized()) {
         return;
       }
       setState(() => _selectedImage = image);
@@ -920,7 +927,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _dashboardVisible = false;
       _transientChatVisible = true;
     });
-    await _pickImage(source: _imagePicker.supportsCamera ? ChatImageSource.camera : ChatImageSource.gallery);
+    await _pickImage(source: ChatImageSource.camera);
   }
 
   Object? get _displayName => widget.supabaseClient?.auth.currentUser?.userMetadata?['full_name'];
@@ -1214,9 +1221,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           selectedImage: _selectedImage,
           onPickImage: () => _pickImage(),
           showCamera: _repository != null,
-          onCaptureImage: _imagePicker.supportsCamera
-              ? () => _pickImage(source: ChatImageSource.camera)
-              : null,
+          onCaptureImage: _repository == null ? null : () => _pickImage(source: ChatImageSource.camera),
           onRemoveImage: () => setState(() => _selectedImage = null),
         ),
       ],

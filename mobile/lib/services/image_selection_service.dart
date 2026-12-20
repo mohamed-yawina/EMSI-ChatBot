@@ -20,10 +20,7 @@ class SelectedChatImage {
 }
 
 abstract interface class ChatImagePicker {
-  bool get supportsCamera;
-  Future<SelectedChatImage?> pickImage({
-    ChatImageSource source = ChatImageSource.gallery,
-  });
+  Future<SelectedChatImage?> pickImage();
 }
 
 class PlatformChatImagePicker implements ChatImagePicker {
@@ -33,28 +30,17 @@ class PlatformChatImagePicker implements ChatImagePicker {
   final ImagePicker _picker;
 
   @override
-  bool get supportsCamera =>
-      kIsWeb || defaultTargetPlatform == TargetPlatform.android;
-
-  @override
-  Future<SelectedChatImage?> pickImage({
-    ChatImageSource source = ChatImageSource.gallery,
-  }) async {
-    final camera = source == ChatImageSource.camera;
-    if (camera && !supportsCamera) {
-      throw const FormatException(
-        'Appareil photo indisponible sur cette plateforme.',
-      );
-    }
+  Future<SelectedChatImage?> pickImage() async {
     final selected = await _picker.pickImage(
-      source: camera ? ImageSource.camera : ImageSource.gallery,
-      preferredCameraDevice: CameraDevice.rear,
-      maxWidth: camera ? 2048 : null,
-      maxHeight: camera ? 2048 : null,
-      imageQuality: camera ? 85 : null,
+      source: ImageSource.gallery,
       requestFullMetadata: false,
     );
     if (selected == null) return null;
+    return validateChatImage(selected, source: ChatImageSource.gallery);
+  }
+}
+
+Future<SelectedChatImage> validateChatImage(XFile selected, {required ChatImageSource source}) async {
     final length = await selected.length();
     if (length <= 0 || length > maxChatImageBytes) {
       throw const FormatException('L’image doit faire au maximum 5 Mo.');
@@ -73,7 +59,6 @@ class PlatformChatImagePicker implements ChatImagePicker {
       fileName: _safeDisplayName(selected.name),
       source: source,
     );
-  }
 }
 
 String? _sniffMimeType(Uint8List bytes) {

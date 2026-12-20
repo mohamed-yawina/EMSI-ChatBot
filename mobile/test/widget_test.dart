@@ -39,12 +39,7 @@ class _FakeChatImagePicker implements ChatImagePicker {
   final SelectedChatImage image;
 
   @override
-  bool get supportsCamera => true;
-
-  @override
-  Future<SelectedChatImage?> pickImage({
-    ChatImageSource source = ChatImageSource.gallery,
-  }) async => image;
+  Future<SelectedChatImage?> pickImage() async => image;
 }
 
 void main() {

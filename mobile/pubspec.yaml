@@ -47,6 +47,7 @@ dependencies:
   latlong2: ^0.10.1
   flutter_blue_plus: ^2.3.17
   nfc_manager: ^4.4.0
+  camera: ^0.12.2
 
 dev_dependencies:
   flutter_test:
