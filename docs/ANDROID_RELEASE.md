@@ -1,6 +1,6 @@
 # Android release readiness
 
-This is a source and configuration audit. No SDK installation, device connection, build, test, or live authentication was performed. The Android release remains pending a signed APK, an HTTPS staging endpoint and physical-device checks.
+This is a source and configuration audit. Android SDK installation, device connection, APK build and physical-device authentication remain deferred. The user subsequently reported 261 backend tests passed (one skipped), 117 Flutter tests passed, clean analysis and a successful Docker Web build. Those offline/Web results do not validate the Android release, which still requires a signed APK, an HTTPS staging endpoint and physical-device checks.
 
 ## Toolchain and packaging
 

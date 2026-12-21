@@ -374,7 +374,9 @@ The local Flutter SDK and examined Android plugin manifests are compatible at so
 
 ### Automated coverage audit and deferred validation
 
-Corrected the Android configuration regression file's misplaced `dart:io` import. All assertions retained; analyzer and test execution remain deferred.
+Final documentation status (21 December 2026): the user reports 261 backend tests passed, one skipped, 117 Flutter tests passed, clean Flutter analysis and a successful Docker Web build. This supersedes earlier pending offline outcomes; no commands were repeated for documentation. APK generation, physical hardware, live two-user isolation and personalized V6.6 avatar profiling remain deferred. See [DEFENSE_GUIDE.md](DEFENSE_GUIDE.md) for demonstration procedure.
+
+Corrected the Android configuration regression file's misplaced `dart:io` import with all assertions retained. The final reported offline results above supersede the earlier deferred status.
 
 Source inventory: backend ranking/retrieval, caption sync, CLIP, Qdrant catalog, program evidence, conversation/refusal and Groq tests cover classical RAG; agent service, tools, MCP, memory, approvals, security, persistence, Supabase auth, vision upload, evaluation and observability cover agentic flows. Flutter auth, agent integration and widget tests cover session, contracts, citations and approvals. Camera tests cover gallery/capture ownership and error paths; voice tests cover STT/TTS, cancellation and continuous conversation. Campus tests cover verified pins, nearest campus, sorting and address fallback. Connectivity tests cover native unsupported platforms, browser consent, NDEF parsing, timeout and cancellation. Personalized V6.6 coverage includes original assets, mesh/lighting bounds, body motion, mouth cues, interpolation/cache reuse, fullscreen, reduced motion and lifecycle suspension. Added targeted checks for insecure browser denial before driver invocation and Android release manifest/loopback policy. No tests executed; inventory is not a current pass count.
 
