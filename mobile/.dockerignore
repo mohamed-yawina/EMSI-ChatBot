@@ -10,7 +10,5 @@ macos
 windows
 test
 *.log
-avatar_3d/node_modules
-avatar_3d/dist
-assets/avatar3d/bridge.js
-assets/avatar3d/three-license.txt
+avatar_3d
+assets/avatar3d

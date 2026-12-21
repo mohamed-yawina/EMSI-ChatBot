@@ -7,6 +7,7 @@ import 'app/supabase_config.dart';
 import 'auth/auth_service.dart';
 import 'auth/auth_gate.dart';
 import 'services/supabase_auth_service.dart';
+import 'services/chat_api_service.dart';
 import 'theme/app_theme.dart';
 import 'widgets/auth_screen_widgets.dart';
 
@@ -19,6 +20,11 @@ export 'widgets/chat_message_bubble.dart' show ImageGallery;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (kIsWeb) usePathUrlStrategy();
+
+  if (!ChatApiService.releaseConfigurationValid) {
+    runApp(const EmsiChatbotApp(apiConfigurationMissing: true));
+    return;
+  }
 
   if (!SupabaseConfig.isConfigured) {
     runApp(const EmsiChatbotApp(configurationMissing: true));
@@ -49,12 +55,14 @@ class EmsiChatbotApp extends StatefulWidget {
     super.key,
     this.authService,
     this.configurationMissing = false,
+    this.apiConfigurationMissing = false,
     this.initializationFailed = false,
     this.supabaseClient,
   });
 
   final AuthService? authService;
   final bool configurationMissing;
+  final bool apiConfigurationMissing;
   final bool initializationFailed;
   final SupabaseClient? supabaseClient;
 
@@ -72,7 +80,13 @@ class _EmsiChatbotAppState extends State<EmsiChatbotApp> {
     theme: AppTheme.light(),
     darkTheme: AppTheme.dark(),
     themeMode: _themeMode,
-    home: widget.configurationMissing
+    home: widget.apiConfigurationMissing
+        ? const AuthPageFrame(
+            title: 'Configuration API requise',
+            subtitle: 'Compilez la version Android avec une adresse API_BASE_URL HTTPS valide.',
+            child: AuthStatusMessage(message: 'La connexion au serveur reste désactivée tant que cette configuration manque.', success: false),
+          )
+        : widget.configurationMissing
         ? const AuthConfigMissingPage()
         : widget.initializationFailed
         ? const AuthInitializationErrorPage()

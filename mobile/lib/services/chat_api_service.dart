@@ -18,9 +18,9 @@ class ChatRequestException implements Exception {
 
 class ChatApiService {
   ChatApiService({http.Client? client, String? baseUrl})
-    : _client = client ?? http.Client(),
-      _ownsClient = client == null,
-      _baseUrl = _normalizeBaseUrl(baseUrl ?? _configuredBaseUrl);
+    : _baseUrl = _normalizeBaseUrl(baseUrl ?? _configuredBaseUrl),
+      _client = client ?? http.Client(),
+      _ownsClient = client == null;
 
   final http.Client _client;
   final bool _ownsClient;
@@ -29,6 +29,17 @@ class ChatApiService {
   static const String _configuredBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
   );
+
+  static bool get requiresHttpsConfiguration =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android && kReleaseMode;
+
+  static bool isHttpsBaseUrl(String value) {
+    final uri = Uri.tryParse(value.trim());
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty && !uri.hasQuery && !uri.hasFragment;
+  }
+
+  static bool get releaseConfigurationValid => !requiresHttpsConfiguration || isHttpsBaseUrl(_configuredBaseUrl);
 
   static String get defaultBaseUrl {
     if (kIsWeb) return 'http://127.0.0.1:8000';
@@ -41,6 +52,11 @@ class ChatApiService {
   String get baseUrl => _baseUrl;
 
   static String _normalizeBaseUrl(String value) {
+    // Dart-owned sockets do not necessarily enforce Android's native network
+    // policy. Reject insecure or unset production endpoints before requests.
+    if (requiresHttpsConfiguration && !isHttpsBaseUrl(value)) {
+      throw const ChatRequestException('Une adresse API HTTPS est requise pour la version Android de production.');
+    }
     final chosen = value.trim().isEmpty ? defaultBaseUrl : value.trim();
     return chosen.endsWith('/')
         ? chosen.substring(0, chosen.length - 1)

@@ -25,6 +25,18 @@ void main() {
     expect(bluetoothOnly.nfc, isFalse);
   });
 
+  test('insecure browser rejects hardware operations before invoking the driver', () async {
+    final driver = _TestBrowserDriver(secure: false);
+    final service = BrowserConnectivity(driver: driver);
+    addTearDown(service.dispose);
+    final unsupported = isA<BrowserHardwareException>().having((e) => e.failure, 'failure', BrowserHardwareFailure.unsupported);
+    await expectLater(service.selectDevice(), throwsA(unsupported));
+    await expectLater(service.readNdef(), throwsA(unsupported));
+    expect(driver.chooseCalls, 0);
+    expect(driver.readCalls, 0);
+    expect(service.selectedName, isNull);
+  });
+
   test('selection never connects and cancelled or timed-out devices cannot be retained', () async {
     final driver = _TestBrowserDriver();
     final service = BrowserConnectivity(driver: driver, bleTimeout: const Duration(milliseconds: 20));
@@ -164,19 +176,19 @@ void main() {
 }
 
 class _TestBrowserDriver implements BrowserHardwareDriver {
-  _TestBrowserDriver({this.nfc = true});
-  final bool nfc;
+  _TestBrowserDriver({this.nfc = true, this.secure = true});
+  final bool nfc, secure;
   final device = _TestDevice();
   Completer<BrowserBluetoothDevice> chooser = Completer();
   Completer<List<String>> reading = Completer();
-  int chooseCalls = 0, cancelCalls = 0;
+  int chooseCalls = 0, cancelCalls = 0, readCalls = 0;
   bool _readingActive = false;
   @override
-  BrowserHardwareCapabilities get capabilities => BrowserHardwareCapabilities(secureContext: true, bluetoothApi: true, nfcApi: nfc);
+  BrowserHardwareCapabilities get capabilities => BrowserHardwareCapabilities(secureContext: secure, bluetoothApi: true, nfcApi: nfc);
   @override
   Future<BrowserBluetoothDevice> selectDevice() { chooseCalls++; return chooser.future; }
   @override
-  Future<List<String>> readNdef() { _readingActive = true; return reading.future; }
+  Future<List<String>> readNdef() { readCalls++; _readingActive = true; return reading.future; }
   @override
   void cancelNdef() {
     cancelCalls++;

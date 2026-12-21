@@ -206,7 +206,7 @@ flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8000 `
   --dart-define=SUPABASE_PUBLISHABLE_KEY=<publishable-client-key>
 ```
 
-For a standard Android emulator, replace the API URL with `http://10.0.2.2:8000` and pass the same two Supabase client defines. For a physical device, use the PC's private-LAN address and allow access only on a trusted private network. The backend launcher binds to `0.0.0.0:8000` for local-device access; do not expose the API or Qdrant to the public Internet. Never pass `SUPABASE_SERVICE_ROLE_KEY` to Flutter.
+For a standard Android emulator debug build, replace the API URL with `http://10.0.2.2:8000` and pass the same two Supabase client defines. For a physical device, use USB debugging and `adb reverse tcp:8000 tcp:8000` with the debug API URL `http://127.0.0.1:8000`. An Android release build requires an explicit HTTPS API URL and approved release signing. Keep the API and Qdrant privately bound, and never pass `SUPABASE_SERVICE_ROLE_KEY` to Flutter. See [Android release readiness](docs/ANDROID_RELEASE.md) for exact commands and pending hardware checks.
 
 ## API
 
