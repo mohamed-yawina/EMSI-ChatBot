@@ -1,319 +1,377 @@
-# EMSI-ChatBot
+# EMSI ChatBot
 
-EMSI-ChatBot is a document-grounded classical and agentic multimodal assistant for the EMSI brochure. It combines Flutter Web/Android, FastAPI, Qdrant, BGE-M3, CLIP, Groq, LangChain tools, LangGraph orchestration and Supabase authentication and history.
+**A document-grounded, multimodal AI assistant for the École Marocaine des Sciences de l'Ingénieur (EMSI).**
 
-The application answers from retrieved brochure evidence, returns document/page references and uses bounded owner-scoped conversational context for authenticated requests. It does not automatically create or re-index Qdrant collections when the backend starts.
+Classical RAG · Agentic RAG · Multimodal Search · Personal Voice Avatar · Web & Android
+
+[![Academic release](https://img.shields.io/badge/Academic%20Release-v1.0.0-146548)](https://github.com/mohamed-yawina/EMSI-ChatBot/tree/v1.0.0)
+![Flutter](https://img.shields.io/badge/Flutter-Dart-02569B?logo=flutter&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Python-009688?logo=fastapi&logoColor=white)
+![LangGraph](https://img.shields.io/badge/Agentic%20AI-LangGraph-176B55)
+![Qdrant](https://img.shields.io/badge/Vector%20DB-Qdrant-DC244C)
+![Supabase](https://img.shields.io/badge/Supabase-Auth%20%26%20Storage-3ECF8E?logo=supabase&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+
+[Overview](#overview) · [Features](#features) · [Architecture](#architecture) · [Getting started](#getting-started) · [Evaluation](#evaluation) · [Documentation](#documentation)
+
+---
+
+## Overview
+
+**EMSI ChatBot** is an academic software engineering project designed to help students and prospective students explore the EMSI brochure through natural-language conversations. Instead of relying only on a language model's general knowledge, the assistant retrieves document evidence and returns answers with source and page references.
+
+The project combines a classical and an agentic Retrieval-Augmented Generation (RAG) pipeline with text and image retrieval, authenticated conversations, multimodal image questions, French voice interaction and a personalized animated avatar. A Flutter application provides a responsive interface for Web and Android.
+
+### Project highlights
+
+| Capability | Implementation |
+| --- | --- |
+| Document-grounded Q&A | BGE-M3 embeddings, semantic/lexical ranking, Qdrant and Groq |
+| Multimodal retrieval | CLIP-based search over indexed brochure images |
+| Agentic orchestration | LangGraph, bounded ReAct, LangChain tools and embedded MCP |
+| Personalized experience | Supabase authentication, conversation history and dashboard |
+| Voice and avatar | French STT/TTS, approximate lip synchronization and 2.5D rendering |
+| Quality assurance | 378 successful automated tests reported for the academic release |
 
 ## Features
 
-- Text retrieval from the `emsi_text` Qdrant collection with BGE-M3 and a hybrid semantic/lexical ranking policy.
-- Optional Groq Cloud generation from a bounded set of retrieved brochure passages.
-- Server-validated PDF citations based on Qdrant `source` and `page` metadata.
-- Optional image retrieval from `emsi_images` with CLIP; image search is off by default.
-- Memory-conscious CPU model workers, RAM checks, serialized heavy work, and a safe fallback path.
-- Anonymous V1 keeps five exchanges in Flutter; authenticated V2 stores conversations and messages in Supabase PostgreSQL.
-- Flutter Material 3 interface for Web and Android.
-- Bounded agentic retrieval with corrective tool calls, MCP, owner-scoped conversation context and simulated human approval.
-- Live camera/gallery, French speech recognition and synthesis, personalized V6.6 portrait avatar, campus GPS/maps, BLE and read-only NFC with platform-dependent capability detection.
+### Intelligent assistant
 
-## Technology
+- **Classical RAG:** retrieve and rank brochure passages, generate a contextual answer and validate PDF citations against document metadata.
+- **Agentic RAG:** select among allowlisted retrieval and vision tools, perform bounded corrective retrieval and abstain or ask for clarification when evidence is inadequate.
+- **Multimodal search:** retrieve relevant brochure images with CLIP when explicitly requested; image retrieval is disabled by default.
+- **Vision:** ask questions about an authenticated private camera or gallery attachment, with visual observations distinguished from document evidence.
+- **Conversational memory:** resolve follow-up questions using bounded context. Authenticated history is scoped to the selected conversation; previous generated answers are not documentary evidence.
+- **Human-in-the-loop:** propose simulated actions for explicit review, accept or reject decisions, and enforce ownership, expiration and one-use approval. No real sensitive external action is exposed.
 
-| Area | Technology |
-|---|---|
-| Client | Flutter, Dart, Material 3, Supabase Flutter, camera, image_picker, speech_to_text, flutter_tts, geolocator, flutter_map, flutter_blue_plus, nfc_manager, Web JS interop |
-| API | FastAPI, Uvicorn, Pydantic |
-| Text retrieval | BGE-M3, Sentence Transformers, Qdrant |
-| Image retrieval | CLIP through Transformers, Qdrant |
-| Answer generation | Groq Cloud over HTTPS (`GROQ_MODEL` configuration) |
-| Agent orchestration | LangChain Core, LangGraph, bounded ReAct, embedded MCP client/server |
-| Identity and persistence | Supabase Auth (PKCE/JWT), PostgreSQL RLS, private Storage |
-| Observability | Structured correlation IDs, timing, errors and rate limits, optional LangSmith/MLflow integrations disabled by default |
-| Local services | Docker Compose, Qdrant |
+### Web and mobile experience
+
+- Responsive Material 3 interface, light/dark themes, conversation search, favorites, archive and personal dashboard.
+- Account registration, email confirmation, sign-in, password recovery and session restoration through Supabase.
+- Live camera capture and gallery selection as separate actions.
+- French speech recognition, voice synthesis, playback interruption and optional continuous conversation.
+- Interactive campus map with **18 documented campus locations**, GPS consent, distance sorting and external directions.
+- Bluetooth Low Energy discovery and read-only NFC/NDEF, subject to hardware, permissions and browser support.
+
+### Personalized voice avatar (V6.6)
+
+The avatar uses eight personalized transparent PNG portraits, landmark-aligned expression blending, calibrated approximate depth, native textured-mesh deformation, lighting, blinking, breathing and head/shoulder motion. Its mouth movement uses spelling-derived French viseme approximations synchronized to available TTS playback and word-boundary events.
+
+The result is an interactive **2.5D portrait renderer**, not a reconstructed 3D human model. Exact phoneme alignment, photorealism and measured rendering performance are not claimed.
 
 ## Architecture
 
+```mermaid
+flowchart TD
+    U["User"] --> F["Flutter Web / Android"]
+    F -->|"REST API / Bearer JWT"| API["FastAPI"]
+    F <-->|"Auth and conversation CRUD (RLS)"| S["Supabase Auth / PostgreSQL / Private Storage"]
+    API -->|"Verify JWT / owner-scoped persistence"| S
+    API --> MODE{"Retrieval mode"}
+    MODE --> C["Classical RAG"]
+    MODE --> A["Bounded LangGraph Agent"]
+    A --> T["LangChain tools / embedded MCP"]
+    T --> R["Document and image retrieval"]
+    C --> R
+    R --> B["BGE-M3 - Text embeddings"]
+    R --> CL["CLIP - Image embeddings"]
+    B --> QT[("Qdrant: emsi_text")]
+    CL --> QI[("Qdrant: emsi_images")]
+    R --> E["Selected evidence and citation validation"]
+    E --> G["Groq LLM"]
+    A <-->|"Bounded tool selection"| G
+    A -.-> H["Simulated approval workflow"]
+    G --> API
+    API --> F
+    API -->|"Private image question"| V["Groq Vision"]
+    V --> API
+```
+
+### Request lifecycle
+
+1. The client sends a question and optional context or an authorized image attachment.
+2. FastAPI validates the request and, for protected routes, verifies the Supabase JWT and conversation ownership.
+3. The classical pipeline retrieves evidence directly; the agentic pipeline can invoke bounded tools to refine the search.
+4. BGE-M3 retrieves text candidates; optional CLIP retrieval finds brochure images. Heavy CPU model work is serialized to control memory usage.
+5. When LLM generation is enabled, Groq receives the question and selected evidence. Returned citations are validated using Qdrant source/page metadata.
+6. The response is displayed in Flutter and optionally synthesized as speech. Authenticated exchanges are persisted in the selected conversation.
+
+### Agentic workflow
+
+```mermaid
+flowchart LR
+    Q["Question and bounded history"] --> S["Select tool"]
+    S --> X["Execute authorized tool"]
+    X --> V{"Validate evidence"}
+    V -->|"Sufficient"| R["Grounded response"]
+    V -->|"Correction within budget"| S
+    V -->|"Insufficient / limit reached"| F["Clarification or safe refusal"]
+```
+
+Agentic execution is disabled by default on the server. Its controlled rollout is documented in the [agentic roadmap](docs/AGENTIC_ROADMAP.md). The agent has finite iteration, tool and time budgets; simulated approvals are handled separately.
+
+## Technology stack
+
+| Layer | Technologies |
+| --- | --- |
+| Frontend | Flutter, Dart, Material 3 |
+| Backend | Python, FastAPI, Uvicorn, Pydantic |
+| Text embeddings | BGE-M3, Sentence Transformers |
+| Visual embeddings | CLIP, Transformers |
+| Vector database | Qdrant |
+| LLM and Vision | Groq Cloud, configurable text and vision models |
+| Agentic AI | LangChain Core, LangGraph, bounded ReAct, embedded MCP |
+| Authentication and persistence | Supabase Auth, PostgreSQL, Row Level Security, private Storage |
+| Voice | speech_to_text, flutter_tts, Web Speech API |
+| Mobile integrations | camera, image_picker, flutter_map, geolocator, Flutter Blue Plus, nfc_manager |
+| Observability | Structured logs; optional LangSmith / MLflow integrations (off by default) |
+| Infrastructure | Docker Compose, Nginx |
+
+## Repository structure
+
 ```text
-Flutter Web / Android
-        |-- Supabase Auth (email/password, confirmation and recovery)
-        |-- GET /api/users/me (verified bearer JWT)
-        |-- POST /api/chat (V1 anonymous compatibility)
-        `-- POST /api/conversations/{id}/chat (verified JWT; persistent V2)
-                    |
-                    v
-FastAPI
-  |-- Supabase JWKS signature and claim verification for protected account routes
-  |-- Server-side persistence adapter for authenticated conversations
-  |-- Classical RAG or default-off agentic LangGraph workflow
-  |     `-> Groq tool selection -> allowlisted LangChain/MCP tools -> evidence validation
-  |-- Owner/action-bound simulated human approval service
-  |-- Supabase PostgreSQL conversation/message tables with client RLS
-  |-- BGE-M3 (CPU) -> retrieval/ranking -> Qdrant: emsi_text
-  |       `-> selected passages + question/context -> Groq Cloud (optional)
-  `-- if include_images=true: release/check text-model memory
-          -> CLIP (CPU) -> Qdrant: emsi_images -> local /images assets
+EMSI-ChatBot/
+├── backend/
+│   ├── app/
+│   │   ├── api/           # Authenticated API routes
+│   │   ├── rag/           # Retrieval, ranking, memory and evidence
+│   │   ├── security/      # JWT verification and secret redaction
+│   │   ├── services/      # Agent, Groq, MCP, approvals and persistence
+│   │   └── main.py        # FastAPI entry point and classical RAG
+│   ├── scripts/           # Extraction, embeddings, indexing, evaluation
+│   ├── tests/             # Automated backend regressions
+│   └── requirements.txt
+├── mobile/
+│   ├── lib/
+│   │   ├── auth/          # Authentication flow
+│   │   ├── models/        # Dart data models
+│   │   ├── screens/       # Chat, voice, camera, mapping and connectivity
+│   │   ├── services/      # API, voice, images and Supabase integration
+│   │   ├── widgets/       # Avatar rendering and reusable UI
+│   │   ├── theme/
+│   │   └── main.dart
+│   ├── assets/avatar/     # Personalized portrait assets
+│   ├── android/
+│   ├── test/              # Flutter regressions
+│   └── Dockerfile
+├── supabase/migrations/   # SQL schema and storage/RLS policies
+├── data/                 # Instructions for local corpus preparation
+├── docs/                 # Architecture-related notes, evaluation and guides
+├── .env.example
+├── Dockerfile.backend
+└── docker-compose.yml
 ```
 
-Docker Compose can run Qdrant, FastAPI and Flutter Web together. Qdrant data is stored in a named volume; the current default volume name preserves the volume created by the earlier Qdrant-only Compose configuration in this project directory.
+## Getting started
 
-## RAG request flow
+### Prerequisites
 
-1. FastAPI receives the question, `use_llm`, `include_images`, and optional conversation history.
-2. The conversation helper resolves follow-up references into a standalone retrieval query. The original question and bounded history remain available to generation.
-3. BGE-M3 embeds the retrieval query on CPU. The retriever queries Qdrant and ranks candidates using the existing semantic and lexical signals.
-4. A limited set of relevant passages is sent to Groq when `use_llm=true`. The prompt treats passages as the factual evidence; history helps interpret the question but is not evidence.
-5. Citation markers are resolved against retrieved Qdrant metadata. The API returns only verifiable source/page references.
-6. If image search is explicitly enabled, the backend checks that BGE-M3 can be released and memory is sufficient before using CLIP. If safety checks fail, image retrieval is deferred while the text response can still be returned.
+- Git and Docker Desktop with Docker Compose v2.
+- An authorized copy of the EMSI brochure, matching processed assets and provisioned Qdrant collections.
+- Network access for Groq and the first download of model weights.
+- A Groq API key and available model identifiers; a configured Supabase project for authenticated functionality.
+- Adequate RAM for CPU model inference. The documented development environment used a 16 GB host; available memory and Docker limits affect retrieval availability.
+- For native development: Python 3.11 and a compatible Flutter SDK. Android Studio and a device/emulator are needed for Android builds.
 
-The backend expects already-provisioned Qdrant collections named `emsi_text` and `emsi_images`. Startup checks for them and does not index data.
+> [!IMPORTANT]
+> The repository intentionally excludes the source PDF, generated corpus assets, Qdrant data, credentials and private uploads. The normal startup path does **not** create or reindex Qdrant collections. A fresh clone requires separately provisioned runtime data. See [corpus setup](data/README.md) and the [Windows installation guide](docs/INSTALLATION_WINDOWS.md).
 
-## Agentic RAG workflow
-
-Authenticated chat and vision requests select `classical` or `agentic` on existing API contracts. The server flag `EMSI_AGENTIC_ENABLED` defaults to false. When enabled, LangGraph carries query, bounded owner-scoped history, tool observations, citations, errors and execution limits. Groq selects among `search_documents`, `search_images` and `analyze_image` through existing LangChain wrappers and the embedded read-only MCP transport. Evidence validation can trigger reformulation or complementary retrieval within time, iteration and tool budgets. Duplicate or invalid actions are rejected. Insufficient evidence yields clarification or grounded refusal. BGE-M3 and CLIP remain sequential.
-
-The separate approval lifecycle binds a proposed simulated action to the authenticated owner and conversation, enforces expiry and one-use decisions, and fails safely after process restart. No real sensitive action or external side effect is exposed. Structured tool observations are visible in Flutter without exposing private reasoning.
-
-## Mobile capabilities and personalized avatar
-
-The responsive interface includes light/dark themes, history, classical/agentic chat, citations, approval controls, private camera/gallery attachments, French STT/TTS and continuous voice interactions. The personalized V6.6 avatar uses eight original PNG portraits, calibrated approximate depth, native textured meshes, landmark registration, coherent expression blends, depth lighting and bounded body motion. French spelling-derived mouth targets follow available playback/word boundaries. This is simulated 2.5D relief with no reconstructed 3D geometry or exact phoneme timing. Reduced motion, fullscreen, interruption and lifecycle cleanup are supported.
-
-Campus maps use OpenStreetMap attribution, 18 verified EMSI coordinates, user-initiated GPS, distance sorting and external directions. Android BLE discovery shows actual RSSI; compatible secure browsers offer a device chooser and separate opt-in GATT connection. NFC is read-only and supported on compatible Android hardware/browsers. No automatic URL opening, hardware uploads or location persistence. Hardware support depends on device, permissions, secure context and browser capabilities.
-
-## Multimodal image search
-
-Image search is optional and disabled by default (`include_images=false`). Enabling it allows CLIP to retrieve indexed brochure images from `emsi_images`; FastAPI serves local image assets under `/images`. The returned image metadata is taken from indexed records. A missing asset or insufficient memory can result in no images; the client should not infer that an image exists when the API returns an empty list.
-
-## Conversation memory
-
-Anonymous V1 keeps up to ten messages (five exchanges) in Flutter and sends them with `POST /api/chat`; the server does not keep cross-request anonymous history. Authenticated V2 loads the last ten persisted user/assistant messages (five exchanges) from the selected, owner-checked Supabase conversation for each request. The server does not use a global per-user memory cache, and saved assistant messages are context only, never documentary evidence. A new V2 conversation starts with no previous exchange; signing back in restores the saved display and bounded follow-up context. Stateful RAG requests bypass the simple in-process answer cache.
-
-## Citations and grounding safeguards
-
-- PDF page and source values come from Qdrant metadata, not generated passage indices.
-- Unverified citation markers are removed or not returned as sources.
-- Campus-specific course claims require explicit documentary evidence linking the campus and offering; separate mentions are not sufficient.
-- The assistant should state when the retrieved brochure passages do not answer the question.
-- Portraits require a verified image-specific caption and corroborating same-page evidence. User history, uploaded images and tool output are untrusted context; visible branding alone cannot establish institutional affiliation.
-- Agent tools are allowlisted and bounded. Approvals are owner/conversation/action-bound, expire, reject replay and are process-local. Telemetry excludes secrets, raw conversations and private reasoning.
-- These checks reduce citation and grounding errors but cannot guarantee that every generated sentence is correct. Check cited PDF pages during a formal demonstration, especially where the source PDF has complex columns or layout.
-
-## Windows installation
-
-For the native workflow, use Windows PowerShell, Python 3.11, Docker Desktop with Compose v2 for Qdrant, and Flutter SDK. Android Studio or a connected device is needed only for Android. For the Docker-only workflow, Docker Desktop with Compose v2 is required; Flutter and Python run in containers. The complete Windows guide is [docs/INSTALLATION_WINDOWS.md](docs/INSTALLATION_WINDOWS.md).
-
-The repository intentionally excludes the brochure PDF and generated `data/processed` assets. Before running the full RAG locally, place an authorized copy of `Brochure-EMSI.pdf` at `data/documents/Brochure-EMSI.pdf`, provide the prepared local assets as described in [data/README.md](data/README.md), and ensure the expected Qdrant collections are provisioned. No indexing is performed by the commands below.
-
-## Docker Compose demo (Windows)
-
-Requirements: Docker Desktop with Linux containers and Compose v2. The Flutter build stage uses `forthecommunity/flutter:3.50.0` (Dart 3.14.0), satisfying the project SDK constraints in `pubspec.yaml` and `pubspec.lock`. The first build downloads the CPU-only PyTorch dependencies and Flutter build image; the first BGE-M3/CLIP query downloads model weights into a persistent Docker cache. No model is loaded and no Qdrant collection is created or reindexed during `docker compose up`.
-
-1. Ensure the existing local assets are present at `data/processed/Brochure-EMSI/images`. FastAPI mounts `data/processed` read-only so image URLs continue to resolve inside the backend container.
-2. Create `.env` from `.env.example` only if it does not already exist, then set the real backend Groq and Supabase values locally. Compose passes server credentials only to FastAPI. Flutter receives only `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `FLUTTER_API_BASE_URL` as build-time Dart defines; never put a service-role key in a Dart define.
-3. Check `QDRANT_VOLUME_NAME` before the first start. The default, `emsi-chatbot_qdrant_storage`, reuses the named volume from the former Qdrant-only Compose setup when it was launched from this project directory. If the existing volume has a different name, set `QDRANT_VOLUME_NAME` in `.env` to that exact name. Do not change it to a new name to work around missing collections: that would start with an empty database.
-4. Start the stack from the repository root:
+### 1. Clone the academic release
 
 ```powershell
-docker compose up -d --build
-docker compose ps
-Invoke-RestMethod http://127.0.0.1:8000/health
-Invoke-RestMethod http://127.0.0.1:6333/collections
+git clone https://github.com/mohamed-yawina/EMSI-ChatBot.git
+cd EMSI-ChatBot
+git checkout v1.0.0
 ```
 
-Open Flutter Web at `http://localhost:8080`; API requests from the browser use `FLUTTER_API_BASE_URL` (default `http://localhost:8000`), not the Compose-only hostname. For access from another device, set that variable to the PC's reachable LAN address, adjust the local-only port bindings deliberately, and allow only the required trusted network in Windows Firewall. Qdrant and FastAPI are bound to loopback by default.
+To work on a development branch instead, check out the intended branch before editing.
 
-Compose waits for FastAPI's healthcheck, which checks both `/health` and the existing `emsi_text` / `emsi_images` collections before starting the Web container. If the backend stays unhealthy, inspect `docker compose logs backend qdrant`; check the volume name, collection names, `.env`, and local processed image files. BGE-M3 and CLIP use CPU, are not loaded simultaneously, and keep Hugging Face weights in the `huggingface_cache` volume. Compose limits are conservative defaults (`7g` backend, `2g` Qdrant); Docker Desktop must be allowed enough memory for these limits plus Windows itself. Lower them only with awareness that a lower BGE container memory limit can prevent persistent mode and make retrieval slower.
+### 2. Configure the corpus and services
 
-Stop containers without deleting data:
+Place an authorized brochure at `data/documents/Brochure-EMSI.pdf`. Provide the matching generated data under `data/processed/` and the pre-existing Qdrant collections:
 
-```powershell
-docker compose down
-```
+| Collection | Purpose |
+| --- | --- |
+| `emsi_text` | BGE-M3 document embeddings |
+| `emsi_images` | CLIP image embeddings |
 
-This keeps both named volumes. **Do not use `docker compose down -v`** for normal shutdown. Rebuild/start with `docker compose up -d --build`. Useful diagnostics are `docker compose logs -f backend`, `docker compose logs -f qdrant`, `docker stats`, and `docker volume ls`.
+The existing Windows development database reported **118 text points** and **147 image points**. These are historical local collection counts, not assets bundled with the release.
 
-### Reuse or migrate existing Qdrant data safely
+Use the documented data-preparation scripts only when intentionally provisioning or refreshing your corpus. Confirm the correct existing Qdrant volume before startup; do not overwrite or recreate it as a troubleshooting shortcut.
 
-The Compose file explicitly names the existing project volume by default; verify the actual old volume with `docker volume ls` before starting. If the current Qdrant data lives in another Docker named volume, set `QDRANT_VOLUME_NAME` to that existing volume name so Compose mounts it directly. Do not delete, rename, or recreate it. If Qdrant currently uses a host folder or a different running server, keep that source intact and use Qdrant collection snapshots to transfer into a separately named destination volume; take and verify a backup first, and restore only into an empty destination. Do not copy a live Qdrant storage directory and do not restore over the existing collections. The current environment could not inspect Docker volumes because Docker Engine access was denied, so confirm the volume name on Windows before first startup.
+For authentication and private conversations, configure Supabase Auth (email confirmation, allowed callback URLs and asymmetric JWT signing keys), and review and apply the migrations in order:
 
-### Configure Groq
+1. [Conversation and message schema](supabase/migrations/20261118_mission20_conversations.sql)
+2. [Private image uploads](supabase/migrations/20261119_mission21_private_chat_uploads.sql)
 
-From the project root:
+See [Supabase setup](docs/MISSION20_SUPABASE_SETUP.md) and [Vision setup](docs/MISSION21_VISION_SETUP.md). These migrations are not applied automatically.
+
+### 3. Configure environment variables
+
+Create a local environment file without overwriting an existing one:
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 notepad .env
 ```
 
-Set `GROQ_API_KEY` and `GROQ_MODEL` in the local `.env` file. The model name is configurable; choose one available to your Groq account. Never put the key in Flutter, source control, screenshots, or shared command history.
+| Variable | Purpose |
+| --- | --- |
+| `GROQ_API_KEY` | Server-only Groq credential |
+| `GROQ_MODEL` | Available text generation model |
+| `GROQ_VISION_MODEL` | Available Vision model |
+| `SUPABASE_URL` | Supabase project URL |
+| `SUPABASE_PUBLISHABLE_KEY` | Public client configuration |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only privileged persistence credential |
+| `EMSI_AGENTIC_ENABLED` | Server feature flag; defaults to `false` |
+| `FLUTTER_API_BASE_URL` | Browser-reachable FastAPI URL |
+| `QDRANT_VOLUME_NAME` | Name of existing Qdrant storage volume |
 
-### Environment variables and secret boundaries
+Use `.env.example` for the full list of supported configuration variables. Never commit `.env`, provider keys, signing keys or private data. The Groq key and Supabase service-role key must never be included in Flutter.
 
-| Variable | Used by | Purpose |
-|---|---|---|
-| `GROQ_API_KEY` | FastAPI only | Authenticates text and Vision API requests. |
-| `GROQ_MODEL` | FastAPI only | Selects the configured text generation model. |
-| `GROQ_VISION_MODEL` | FastAPI only | Selects the configured image question answering model. |
-| `VISION_MAX_UPLOAD_BYTES` | FastAPI only | Bounds uploaded image size; backend validation also checks actual image format and dimensions. |
-| `SUPABASE_URL` | FastAPI and Flutter Web build | Project endpoint used for Auth, persistence and private Storage. |
-| `SUPABASE_PUBLISHABLE_KEY` | Flutter Web build | Public client key; it is not an authorization boundary. |
-| `SUPABASE_SERVICE_ROLE_KEY` | FastAPI only | Privileged backend persistence/Storage operations. Never pass it as a Dart define or build argument. |
-| `FLUTTER_API_BASE_URL` | Flutter Web build | Browser-reachable FastAPI address. Defaults to `http://localhost:8000`, not the internal Compose hostname. |
-| `QDRANT_VOLUME_NAME` | Docker Compose | Existing named volume to reuse. Verify its exact name before changing it. |
-| `BACKEND_MEMORY_LIMIT`, `QDRANT_MEMORY_LIMIT` | Docker Compose | Container memory ceilings; leave adequate memory for Windows and Docker Desktop. |
+### 4. Start the Docker stack
 
-`.env` and `.env.*` are ignored by Git (with `.env.example` retained). Docker builds exclude `.env` and do not copy it into either image; Compose injects it at FastAPI runtime. Flutter Web necessarily contains the Supabase URL and publishable key in its client bundle, but must never contain Groq or service-role credentials.
-
-### Start Qdrant and FastAPI
+From the repository root, once the data and configuration are ready:
 
 ```powershell
-docker compose up -d qdrant
+docker compose config --quiet
+docker compose up -d --build
 docker compose ps
-py -3.11 -m venv backend\.venv
-& .\backend\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\backend\start_backend.ps1
-```
-
-The virtual environment and dependency installation are one-time setup steps. If `backend\.venv` already exists and works, skip its creation and installation. The backend launcher checks Qdrant and the two expected collections; it will stop with guidance if they are missing. It does not index the brochure.
-
-Check the basic HTTP health endpoint in another PowerShell window:
-
-```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:6333/collections
 ```
 
-This endpoint confirms only that the API process responds; it does not test Qdrant or Groq. Interactive API documentation is available at `http://127.0.0.1:8000/docs`.
+| Service | Default local address |
+| --- | --- |
+| Flutter Web | http://localhost:8080 |
+| FastAPI / Swagger | http://localhost:8000/docs |
+| Backend process health | http://localhost:8000/health |
+| Qdrant | http://localhost:6333 |
 
-### Supabase Auth configuration
+The Compose readiness check verifies the API and expected Qdrant collections; this does not prove Groq or Supabase connectivity. If port 8080 is occupied by another project, resolve the collision before starting Flutter Web.
 
-Email/password registration, email confirmation, sign-in, password recovery, session restoration and sign-out are handled by the official Flutter Supabase SDK. FastAPI exposes `GET /api/users/me` for a protected profile check. It verifies bearer JWT signatures against the project's JWKS and validates issuer, `authenticated` audience, expiry and subject. No password is stored by this application. The existing `POST /api/chat` remains anonymous for V1 compatibility; this is not suitable for exposing publicly without a separate deployment/security review.
-
-1. Create a Supabase project and enable email/password under **Authentication → Sign In / Providers**. Enable email confirmation.
-2. In **Authentication → URL Configuration**, allow the exact local Web origin (for example `http://localhost:5000`) and the Android callback `com.emsi.chatbot://login-callback/`. For a deployed Web app, allow its HTTPS origin and use HTTPS.
-3. Configure an asymmetric project signing key (ES256 or RS256), since FastAPI obtains public verification keys from JWKS. The verifier intentionally rejects symmetric HS256 tokens because no public verification key is available in JWKS.
-4. Set `SUPABASE_URL` and the server-only `SUPABASE_SERVICE_ROLE_KEY` in the backend `.env`. The service-role credential is used only by FastAPI's persistence adapter after it verifies the user's JWT and conversation ownership; it is never sent to Flutter. Pass only the project URL and **publishable** client key to Flutter with Dart defines. Never use a service-role or secret key in Flutter.
-
-Example from `mobile/` (replace placeholders with your own project values):
+To stop the stack while retaining the named volumes:
 
 ```powershell
-flutter run -d chrome --web-port 5000 `
-  --dart-define=API_BASE_URL=http://127.0.0.1:8000 `
-  --dart-define=SUPABASE_URL=https://your-project-ref.supabase.co `
-  --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_your_project_key
+docker compose down
 ```
 
-The publishable key is client configuration, not an authorization boundary. Browser sessions are persisted by the SDK; protect the Web origin from XSS and review the session-storage threat model before production deployment. Persistent conversations require the Mission 20 migration and a backend-only service-role key. See [Mission 20 Supabase setup](docs/MISSION20_SUPABASE_SETUP.md). The migration has not been applied automatically.
+**Do not run `docker compose down -v` for normal shutdown.** Keep your original Qdrant volume and separate verified backups of local data.
 
-### Persistent conversations (Mission 20)
+### Native development and Android
 
-After applying `supabase/migrations/20261118_mission20_conversations.sql`, authenticated Flutter clients use the user's Supabase session and RLS for conversation CRUD, history reads, dashboard summaries, and user-message insertion. Assistant messages are accepted from FastAPI only: the endpoint verifies the Supabase JWT, checks conversation ownership, then uses a server-only `SUPABASE_SERVICE_ROLE_KEY` to persist the RAG result and verified sources. This key is never included in a Flutter build. RLS protects direct client access; FastAPI's verified JWT and owner checks protect its privileged assistant writes.
+Use the [Windows guide](docs/INSTALLATION_WINDOWS.md) for the Python virtual environment and Flutter development commands. The [Android release guide](docs/ANDROID_RELEASE.md) documents emulator/USB connectivity, HTTPS requirements, signing and APK generation. A final signed APK and physical-device validation remain deferred.
 
-The endpoint `POST /api/conversations/{conversation_id}/chat` accepts `{question, request_id, use_llm, include_images}` and returns the existing `{answer, sources, images}` shape. It persists the user's question before generation, uses a stable request UUID for retry deduplication, and loads no more than five prior exchanges from that same conversation. Existing `POST /api/chat` remains unchanged and anonymous for V1 compatibility. Anonymous history is not imported into an account.
+## API reference
 
-### User-uploaded images and Vision (Mission 21)
+The live OpenAPI specification is available at `/docs` when FastAPI is running.
 
-Authenticated users can attach one JPEG, PNG, or WebP image (5 MiB maximum) and ask about its visible content. Flutter sends a multipart request to `POST /api/conversations/{conversation_id}/vision`; FastAPI validates the actual image format/dimensions and the Supabase JWT, verifies conversation ownership, stores the file in private Supabase Storage, calls the separately configured Groq Vision model, and persists the image reference with the user message. Uploaded files are never placed in the public brochure image directory and original filenames are not used as storage paths. Restored messages use one-hour signed Storage URLs scoped by Supabase RLS.
+| Method | Route | Access / purpose |
+| --- | --- | --- |
+| GET | `/health` | Process health |
+| POST | `/api/chat` | Anonymous compatibility route |
+| POST | `/api/chat/test` | Lightweight API contract check |
+| GET | `/api/images` | Indexed brochure image metadata |
+| GET | `/api/cache/stats` | In-process cache statistics |
+| GET | `/api/users/me` | Authenticated identity |
+| POST | `/api/conversations/{conversation_id}/chat` | Authenticated persistent chat |
+| POST | `/api/conversations/{conversation_id}/vision` | Authenticated image question (multipart) |
+| POST | `/api/conversations/{conversation_id}/approvals` | Propose a simulated action |
+| POST | `/api/conversations/{conversation_id}/approvals/{approval_id}/decision` | Approve or reject a simulated action |
 
-Configure backend-only `GROQ_VISION_MODEL` and `VISION_MAX_UPLOAD_BYTES` in `.env` (see `.env.example`). `GROQ_MODEL` remains the text-only RAG configuration. The example vision model is `qwen/qwen3.8-27b`; verify availability for the Groq account. Run `supabase/migrations/20261119_mission21_private_chat_uploads.sql` manually to create the private bucket and policies. The migration, real Storage RLS, and live provider account have not been validated against a connected Supabase/Groq project. Setup steps and the manual two-user check are in [Mission 21 setup](docs/MISSION21_VISION_SETUP.md).
-
-Image questions use a separate vision request. If the question explicitly asks about the EMSI brochure/documents, the existing text RAG runs as a separately labeled check and only its returned sources are attached. The model's visual observations are not presented as facts from the brochure. CLIP remains for brochure-image retrieval; it is not used to answer questions about uploaded pictures.
-
-The dashboard/sidebar provide per-user statistics, recent conversations, title search, archive/favorite filters, rename, delete and restore. The SQL migration is additive and does not touch Qdrant. It must be reviewed and applied manually in the intended Supabase project before these features can be used. Live migration, authentication and two-user RLS behavior have not been validated in this checkout.
-
-### Start Flutter
-
-```powershell
-Set-Location .\mobile
-flutter pub get
-flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8000 `
-  --dart-define=SUPABASE_URL=https://<project-ref>.supabase.co `
-  --dart-define=SUPABASE_PUBLISHABLE_KEY=<publishable-client-key>
-```
-
-For a standard Android emulator debug build, replace the API URL with `http://10.0.2.2:8000` and pass the same two Supabase client defines. For a physical device, use USB debugging and `adb reverse tcp:8000 tcp:8000` with the debug API URL `http://127.0.0.1:8000`. An Android release build requires an explicit HTTPS API URL and approved release signing. Keep the API and Qdrant privately bound, and never pass `SUPABASE_SERVICE_ROLE_KEY` to Flutter. See [Android release readiness](docs/ANDROID_RELEASE.md) for exact commands and pending hardware checks.
-
-## API
-
-### `POST /api/chat`
-
-Request:
+Example classical chat request:
 
 ```json
 {
-  "question": "Which campuses are mentioned in the brochure?",
+  "question": "Quelles sont les filières proposées par l'EMSI ?",
   "use_llm": true,
   "include_images": false,
   "history": []
 }
 ```
 
-Response contract:
+Responses include an answer, a list of document/page sources and a list of matching images when available. Unsupported factual claims may result in clarification or refusal. Protected chat and vision routes use verified bearer tokens, not client-supplied identity.
 
-```json
-{
-  "answer": "Answer grounded in retrieved passages.",
-  "sources": [
-    {"source": "Brochure-EMSI.pdf", "page": 4, "score": 0.82}
-  ],
-  "images": []
-}
-```
+## Evaluation
 
-`question` is required and limited to 1–1000 characters. `use_llm` and `include_images` default to `false` at the API. `history` contains `user`/`assistant` messages and is limited to ten messages, with each message limited to 1200 characters.
+### Automated validation
 
-Other implemented routes include `GET /`, `GET /health`, `GET /api/cache/stats`, `GET /api/images`, `POST /api/chat/test`, authenticated `GET /api/users/me`, authenticated `POST /api/conversations/{conversation_id}/chat`, and authenticated multipart `POST /api/conversations/{conversation_id}/vision`. Authenticated agentic approval proposal and decision routes are `POST /api/conversations/{conversation_id}/approvals` and `POST /api/conversations/{conversation_id}/approvals/{approval_id}/decision`. The persistent chat and vision routes require the Mission 20 database migration; uploads also require the Mission 21 private Storage migration and server-only key. Conversation listing/CRUD is performed by Flutter through Supabase PostgREST under RLS. See FastAPI's `/docs` for the live API schema. `/api/chat/test` checks the request/response path without running the full RAG.
+The final user-reported validation on **21 December 2026** was:
 
-## Tests
+| Check | Result |
+| --- | ---: |
+| Backend pytest suite | 261 passed, 1 skipped |
+| Flutter tests | 117 passed |
+| **Total passed** | **378** |
+| Flutter static analysis | No issues found |
+| Docker Web build | Successful |
 
-Latest user-reported validation (21 December 2026): **261 backend tests passed, one skipped; 117 Flutter tests passed; Flutter analysis clean; Docker Web build successful.** These results were supplied by the user and were not rerun during documentation finalization. APK generation, physical-device hardware, two-user live isolation and avatar profiling are deferred.
+These are recorded validation results, not a live CI badge or a new rerun. The automated backend suite uses mocks for external providers and model work.
 
-The backend tests use mocks for Groq, retrieval, citations, memory policies, and image search. They are intended to run without loading BGE-M3 or CLIP:
+To run checks locally from the repository root, after installing the backend dependencies in `backend/.venv`:
 
 ```powershell
+& .\backend\.venv\Scripts\python.exe -m pip install pytest
 & .\backend\.venv\Scripts\python.exe -m pytest .\backend\tests -q
-```
 
-Flutter checks, from the `mobile` directory:
-
-```powershell
+Set-Location mobile
+flutter pub get
 flutter analyze
 flutter test
 ```
 
-## Known limitations
+### Classical versus agentic RAG
 
-- This source checkout does not include the brochure or generated corpus assets. Users must have authorization to provide and process the source material locally.
-- The backend requires pre-existing Qdrant collections and matching indexed data; setup does not create or populate them.
-- Initial local model loading may take time and memory. BGE-M3 and CLIP are CPU-based and are not intended to remain loaded simultaneously. Image search can be deferred by safety checks.
-- Groq requires network access and a valid local API key/model configuration. Selected document excerpts and bounded conversation history are sent to Groq for generation.
-- `GET /api/users/me` and `POST /api/conversations/{id}/chat` require Supabase authentication; `POST /api/chat` remains anonymous for compatibility. CORS is permissive. Keep the API on a trusted development network; it is not configured as a public production service.
-- Persistent conversations require the Mission 20 migration and a backend-only `SUPABASE_SERVICE_ROLE_KEY`; two-user RLS behavior still needs live validation.
-- Python requirements and the Qdrant Docker image tag are not pinned to exact versions, so clean installs may vary over time.
-- The `/health` endpoint is a process check, not an end-to-end readiness check.
-- Docker Compose adds a backend readiness check for both FastAPI and the expected Qdrant collections; it does not test Groq, Supabase, authentication, or a complete chat request.
-- Automated backend tests use mocks for external APIs and model workers. They do not prove live Supabase Auth, PostgreSQL RLS, private Storage isolation, Groq availability, or browser/device networking.
-- CLIP retrieves visual candidates; similarity alone does not establish an image's identity or meaning. Vision responses can misread image contents and should be checked during a demonstration.
-- Uploaded images are stored privately in Supabase Storage and sent to the configured Groq Vision provider for analysis. Review provider/data handling requirements before using personal or confidential images.
-- The local project volume and model cache have no automatic backup/restore policy. Keep a verified Qdrant snapshot and do not use `docker compose down -v` as routine cleanup.
+A limited live development benchmark on **18 December 2026** compared 5 cold cases per mode plus warm repeats (14 requests total).
 
-## Evaluation and release limitations
+| Metric | Classical RAG | Agentic RAG |
+| --- | ---: | ---: |
+| Cold Recall@5 | 0.667 | 0.667 |
+| Cold nDCG@5 | 0.667 | 0.667 |
+| Cold MRR@10 | 0.700 | 0.700 |
+| Cold answer correctness | 5/5 | 5/5 |
+| All-run answer correctness | 7/7 | 6/7 |
+| Correct refusals | 2/2 | 2/2 |
+| Relevant returned images | 7/7 | 7/7 |
 
-The recorded bounded Mission 40 benchmark compared classical and agentic retrieval on verified brochure labels. Cold correctness was 5/5 for both; Recall@5 and nDCG@5 were 0.667, MRR@10 0.700. Both refused two unsupported cases and achieved 7/7 relevant returned images. A warm agentic repeat encountered Groq 429. These limited historical results are documented with latency and methodology in [EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md); they do not establish a general speed advantage.
+The warm agentic program repeat encountered a provider HTTP 429. The sample is small and development-oriented; it does not establish a universal accuracy or latency advantage. See the full [evaluation report](docs/EVALUATION_REPORT.md) for methodology, source labels, citation accuracy, timings and limitations.
 
-Remaining release gates include a signed Android APK, approved HTTPS endpoint, physical hardware, live account/storage isolation, broader held-out retrieval evaluation, avatar visual/profile checks and production security review.
+## Security and responsible AI
 
-## Future work
+- JWT signatures and claims are validated against Supabase JWKS for protected API routes.
+- Conversation persistence is owner-scoped; database policies use RLS and uploads use private Storage.
+- Documentary citations are validated against retrieved source/page metadata rather than fabricated passage identifiers.
+- Agent tools are allowlisted and bounded. Simulated approvals are tied to the authenticated owner, conversation and proposed action.
+- GPS, camera and device features require platform capability and explicit user action. NFC is read-only.
+- Structured telemetry avoids secrets, raw dialogue and private reasoning. Provider calls may transmit relevant document excerpts, bounded conversation context and authorized uploaded images.
+- Default Compose ports are bound locally. Anonymous compatibility routes and permissive CORS require review before any shared/public deployment.
 
-- Pin and regularly review dependency and container versions.
-- Restrict CORS and harden deployment before any shared or public deployment; add backup, retention and recovery procedures for persistent conversations.
-- Document a reproducible, authorized data-preparation and Qdrant-provisioning workflow.
-- Capture genuine application screenshots and add them to `docs/screenshots/` after local review.
+The application is a supervised academic prototype, not a certified production service. The live two-user isolation checks, physical-device BLE/NFC and signed APK, broader held-out RAG evaluation, avatar profiling and production deployment review remain pending. Automated checks do not substitute for those validations.
 
-## Project documentation
+## Documentation
 
-- [Windows installation guide](docs/INSTALLATION_WINDOWS.md)
-- [Defense and demonstration guide](docs/DEFENSE_GUIDE.md)
-- [Android release and USB connectivity](docs/ANDROID_RELEASE.md)
-- [Agentic roadmap](docs/AGENTIC_ROADMAP.md)
-- [Evaluation report](docs/EVALUATION_REPORT.md)
-- [Authenticated live checklist](docs/AUTHENTICATED_RELEASE_CHECKLIST.md)
-- [Corpus and local data notes](data/README.md)
-- [Screenshot checklist](docs/screenshots/README.md)
+| Document | Description |
+| --- | --- |
+| [Windows installation](docs/INSTALLATION_WINDOWS.md) | Local development and service setup |
+| [Defense and demonstration](docs/DEFENSE_GUIDE.md) | Demo scenarios and technical explanation |
+| [Agentic roadmap](docs/AGENTIC_ROADMAP.md) | Agent implementation decisions |
+| [Evaluation report](docs/EVALUATION_REPORT.md) | RAG benchmark and evidence |
+| [Android release guide](docs/ANDROID_RELEASE.md) | APK, device connectivity and release requirements |
+| [Authenticated release checklist](docs/AUTHENTICATED_RELEASE_CHECKLIST.md) | Live identity, isolation and approval checks |
+| [Campus geolocation](docs/CAMPUS_GEOLOCATION.md) | Campus coordinate sources and verification |
+| [Corpus notes](data/README.md) | Local source and generated data handling |
+
+## Academic release and author
+
+**Version:** [v1.0.0 - Final academic release](https://github.com/mohamed-yawina/EMSI-ChatBot/tree/v1.0.0)  
+**Author:** [Mohamed Yawina](https://github.com/mohamed-yawina)  
+**Institution:** École Marocaine des Sciences de l'Ingénieur (EMSI) - Fifth-year Software Engineering  
+**Status:** Academic defense completed; final source checkpoint archived in Git.
+
+This project was developed with AI-assisted collaboration using ChatGPT and Codex. The student directed requirements, reviewed proposals, supplied feedback and executed validation checks. This disclosure describes the development process; it does not imply independent certification of authorship.
+
+The repository does not grant permission to redistribute the EMSI brochure, credentials, user uploads or generated private corpus data. Use only source material and assets you are authorized to process.
+
+---
+
+**EMSI ChatBot** · Multimodal retrieval · Agentic AI · Mobile software engineering
