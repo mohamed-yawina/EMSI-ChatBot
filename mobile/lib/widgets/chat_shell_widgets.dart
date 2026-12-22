@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../models/conversation_models.dart';
 import '../services/image_selection_service.dart';
+import '../theme/app_theme.dart';
+import 'emsi_brand.dart';
+
+enum SidebarDestination { chat, dashboard, history, favorites }
 
 class AppSidebar extends StatelessWidget {
   const AppSidebar({
@@ -25,6 +29,10 @@ class AppSidebar extends StatelessWidget {
     this.onDashboard,
     this.onHistory,
     this.onFavorites,
+    this.onCampusMap,
+    this.onConnectivity,
+    this.onVoiceAvatar,
+    this.destination = SidebarDestination.chat,
     this.onSearchChanged,
     this.onArchivedChanged,
     this.onOpenConversation,
@@ -54,6 +62,10 @@ class AppSidebar extends StatelessWidget {
   final VoidCallback? onDashboard;
   final VoidCallback? onHistory;
   final VoidCallback? onFavorites;
+  final VoidCallback? onCampusMap;
+  final VoidCallback? onConnectivity;
+  final VoidCallback? onVoiceAvatar;
+  final SidebarDestination destination;
   final ValueChanged<String>? onSearchChanged;
   final ValueChanged<bool>? onArchivedChanged;
   final ValueChanged<ConversationSummary>? onOpenConversation;
@@ -78,6 +90,21 @@ class AppSidebar extends StatelessWidget {
   void _closeAndFavorites() {
     onFavorites?.call();
     _closeIfNeeded();
+  }
+
+  void _openCampusMap() {
+    _closeIfNeeded();
+    onCampusMap?.call();
+  }
+
+  void _openConnectivity() {
+    _closeIfNeeded();
+    onConnectivity?.call();
+  }
+
+  void _openVoiceAvatar() {
+    _closeIfNeeded();
+    onVoiceAvatar?.call();
   }
 
   Widget _buildConversationList() {
@@ -158,7 +185,7 @@ class AppSidebar extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _BrandMark(size: 42),
+            const EmsiBrandMark(size: 42),
             const SizedBox(height: 20),
             Tooltip(
               message: 'Nouvelle conversation',
@@ -171,20 +198,46 @@ class AppSidebar extends StatelessWidget {
             _CompactNavigationButton(
               tooltip: 'Chat',
               icon: Icons.chat_bubble_rounded,
-              selected: true,
-              onPressed: _closeIfNeeded,
+              selected: destination == SidebarDestination.chat,
+              onPressed: destination == SidebarDestination.chat ? _closeIfNeeded : onNewConversation,
             ),
             _CompactNavigationButton(
-              tooltip: 'Dashboard — indisponible actuellement',
+              tooltip: onDashboard == null ? 'Dashboard — indisponible actuellement' : 'Dashboard',
               icon: Icons.space_dashboard_outlined,
+              selected: destination == SidebarDestination.dashboard,
               onPressed: onDashboard == null ? null : _closeAndDashboard,
             ),
             _CompactNavigationButton(
-              tooltip: 'Historique — indisponible actuellement',
+              tooltip: onHistory == null ? 'Historique — indisponible actuellement' : 'Historique',
               icon: Icons.history_rounded,
+              selected: destination == SidebarDestination.history,
               onPressed: onHistory == null ? null : _closeAndHistory,
             ),
+            if (onFavorites != null)
+              _CompactNavigationButton(
+                tooltip: 'Favoris', icon: Icons.star_outline_rounded,
+                selected: destination == SidebarDestination.favorites,
+                onPressed: _closeAndFavorites,
+              ),
             const SizedBox(height: 12),
+            if (onCampusMap != null)
+              _CompactNavigationButton(
+                tooltip: 'Carte des campus',
+                icon: Icons.map,
+                onPressed: _openCampusMap,
+              ),
+            if (onConnectivity != null)
+              _CompactNavigationButton(
+                tooltip: 'Connectivité',
+                icon: Icons.bluetooth,
+                onPressed: _openConnectivity,
+              ),
+            if (onVoiceAvatar != null)
+              _CompactNavigationButton(
+                tooltip: 'Assistant vocal',
+                icon: Icons.mic,
+                onPressed: _openVoiceAvatar,
+              ),
             Tooltip(
               message: isDarkMode ? 'Mode sombre' : 'Mode clair',
               child: IconButton(
@@ -222,7 +275,7 @@ class AppSidebar extends StatelessWidget {
           children: [
             Row(
               children: [
-                const _BrandMark(size: 42),
+                const EmsiBrandMark(size: 42),
                 const SizedBox(width: 11),
                 Expanded(
                   child: Column(
@@ -284,28 +337,48 @@ class AppSidebar extends StatelessWidget {
             _NavigationEntry(
               title: 'Dashboard',
               icon: Icons.space_dashboard_outlined,
-              selected:
-                  activeConversationId == null &&
-                  onDashboard != null &&
-                  !showArchived &&
-                  !favoritesOnly,
+              selected: destination == SidebarDestination.dashboard,
               unavailable: onDashboard == null,
               onTap: _closeAndDashboard,
             ),
             _NavigationEntry(
               title: 'Historique',
               icon: Icons.history_rounded,
-              selected: onHistory != null && activeConversationId == null,
+              selected: destination == SidebarDestination.history,
               unavailable: onHistory == null,
               onTap: _closeAndHistory,
             ),
             _NavigationEntry(
               title: 'Favoris',
               icon: Icons.star_outline_rounded,
-              selected: favoritesOnly,
+              selected: destination == SidebarDestination.favorites,
               unavailable: onFavorites == null,
               onTap: _closeAndFavorites,
             ),
+            if (onCampusMap != null)
+              _NavigationEntry(
+                title: 'Carte des campus',
+                icon: Icons.map,
+                selected: false,
+                unavailable: false,
+                onTap: _openCampusMap,
+              ),
+            if (onConnectivity != null)
+              _NavigationEntry(
+                title: 'Connectivité',
+                icon: Icons.bluetooth,
+                selected: false,
+                unavailable: false,
+                onTap: _openConnectivity,
+              ),
+            if (onVoiceAvatar != null)
+              _NavigationEntry(
+                title: 'Assistant vocal',
+                icon: Icons.mic,
+                selected: false,
+                unavailable: false,
+                onTap: _openVoiceAvatar,
+              ),
             if (onSearchChanged != null) ...[
               const SizedBox(height: 10),
               TextField(
@@ -554,37 +627,6 @@ class _ConversationEntry extends StatelessWidget {
   }
 }
 
-class _BrandMark extends StatelessWidget {
-  const _BrandMark({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: colors.primary,
-        borderRadius: BorderRadius.circular(size * 0.34),
-        boxShadow: [
-          BoxShadow(
-            color: colors.primary.withValues(alpha: 0.18),
-            blurRadius: 12,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: Icon(
-        Icons.school_rounded,
-        color: colors.onPrimary,
-        size: size * 0.52,
-      ),
-    );
-  }
-}
-
 class _CompactNavigationButton extends StatelessWidget {
   const _CompactNavigationButton({
     required this.tooltip,
@@ -606,16 +648,17 @@ class _CompactNavigationButton extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: IconButton(
+          isSelected: selected,
           onPressed: onPressed,
           style: IconButton.styleFrom(
             backgroundColor: selected ? colors.primaryContainer : null,
             foregroundColor: selected
-                ? colors.primary
+                ? colors.onPrimaryContainer
                 : colors.onSurfaceVariant,
             disabledForegroundColor: colors.onSurfaceVariant.withValues(
               alpha: 0.45,
             ),
-            fixedSize: const Size(44, 44),
+            fixedSize: const Size(AppTheme.controlSize, AppTheme.controlSize),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
             ),
@@ -649,11 +692,11 @@ class _NavigationEntry extends StatelessWidget {
       message: unavailable ? '$title — indisponible actuellement' : title,
       child: ListTile(
         key: ValueKey('navigation-${title.toLowerCase()}'),
-        dense: true,
+        minTileHeight: AppTheme.controlSize,
         selected: selected,
         enabled: !unavailable,
         selectedTileColor: colors.primaryContainer,
-        selectedColor: colors.primary,
+        selectedColor: colors.onPrimaryContainer,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
         leading: Icon(icon, size: 20),
         title: Text(title),
@@ -985,6 +1028,13 @@ class ChatComposer extends StatelessWidget {
     required this.onPickImage,
     required this.onRemoveImage,
     required this.selectedImage,
+    this.agentic = false,
+    this.showVoice = false,
+    this.listening = false,
+    this.onMicrophone,
+    this.onManualEdit,
+    this.showCamera = false,
+    this.onCaptureImage,
   });
 
   final TextEditingController controller;
@@ -996,6 +1046,13 @@ class ChatComposer extends StatelessWidget {
   final VoidCallback? onPickImage;
   final VoidCallback onRemoveImage;
   final SelectedChatImage? selectedImage;
+  final bool agentic;
+  final bool showVoice;
+  final bool listening;
+  final VoidCallback? onMicrophone;
+  final ValueChanged<String>? onManualEdit;
+  final bool showCamera;
+  final VoidCallback? onCaptureImage;
 
   @override
   Widget build(BuildContext context) {
@@ -1015,11 +1072,39 @@ class ChatComposer extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 920),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final compact = constraints.maxWidth < 400;
+                  final compact =
+                      constraints.maxWidth < (showCamera ? 500 : 400);
+                  final attachmentStyle = IconButton.styleFrom(
+                    backgroundColor: colors.secondaryContainer,
+                    foregroundColor: colors.onSecondaryContainer,
+                  );
+                  final micButton = IconButton.filledTonal(
+                    key: const ValueKey('voice-microphone'),
+                    style: attachmentStyle,
+                    tooltip: onMicrophone == null
+                        ? 'Microphone indisponible sur cette plateforme'
+                        : listening
+                        ? 'Arrêter la dictée'
+                        : 'Dicter en français',
+                    onPressed: isLoading || isPickingImage
+                        ? null
+                        : onMicrophone,
+                    icon: listening
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              semanticsLabel: 'Écoute en cours',
+                            ),
+                          )
+                        : const Icon(Icons.mic),
+                  );
                   final imageButton = Tooltip(
                     message: 'Joindre une image JPEG, PNG ou WebP (5 Mo max.)',
                     child: IconButton.filledTonal(
                       key: const ValueKey('attach-image-button'),
+                      style: attachmentStyle,
                       onPressed: isLoading || isPickingImage
                           ? null
                           : onPickImage,
@@ -1029,8 +1114,19 @@ class ChatComposer extends StatelessWidget {
                               height: 19,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.add_photo_alternate_outlined),
+                          : const Icon(Icons.add_photo_alternate),
                     ),
+                  );
+                  final cameraButton = IconButton.filledTonal(
+                    key: const ValueKey('capture-image-button'),
+                    style: attachmentStyle,
+                    tooltip: onCaptureImage == null
+                        ? 'Appareil photo indisponible sur cette plateforme'
+                        : 'Prendre une photo',
+                    onPressed: isLoading || isPickingImage
+                        ? null
+                        : onCaptureImage,
+                    icon: const Icon(Icons.photo_camera),
                   );
                   return Column(
                     mainAxisSize: MainAxisSize.min,
@@ -1040,6 +1136,7 @@ class ChatComposer extends StatelessWidget {
                           alignment: Alignment.centerLeft,
                           child: Container(
                             margin: const EdgeInsets.only(bottom: 8),
+                            constraints: const BoxConstraints(maxWidth: 320),
                             padding: const EdgeInsets.all(7),
                             decoration: BoxDecoration(
                               color: colors.surfaceContainerLow,
@@ -1047,33 +1144,64 @@ class ChatComposer extends StatelessWidget {
                               border: Border.all(color: colors.outlineVariant),
                             ),
                             child: Row(
-                              mainAxisSize: MainAxisSize.min,
+                              mainAxisSize: MainAxisSize.max,
                               children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Image.memory(
-                                    selectedImage!.bytes,
-                                    width: 54,
-                                    height: 54,
-                                    fit: BoxFit.cover,
+                                SizedBox(
+                                  width: 54,
+                                  height: 54,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(AppTheme.radius / 2),
+                                    child: Image.memory(
+                                      selectedImage!.bytes,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => const Center(
+                                        child: Icon(
+                                          Icons.broken_image_outlined,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 9),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 140,
-                                  ),
+                                Expanded(
                                   child: Text(
                                     selectedImage!.fileName,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                IconButton(
-                                  key: const ValueKey('remove-selected-image'),
-                                  tooltip: 'Retirer l’image',
-                                  onPressed: isLoading ? null : onRemoveImage,
-                                  icon: const Icon(Icons.close_rounded),
+                                if (selectedImage!.source ==
+                                        ChatImageSource.camera &&
+                                    showCamera)
+                                  SizedBox(
+                                    width: 48,
+                                    height: 48,
+                                    child: IconButton(
+                                      key: const ValueKey(
+                                        'retake-image-button',
+                                      ),
+                                      tooltip: 'Reprendre la photo',
+                                      onPressed: isLoading || isPickingImage
+                                          ? null
+                                          : onCaptureImage,
+                                      icon: const Icon(
+                                        Icons.cameraswitch_outlined,
+                                      ),
+                                    ),
+                                  ),
+                                SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: IconButton(
+                                    key: const ValueKey(
+                                      'remove-selected-image',
+                                    ),
+                                    tooltip: 'Retirer l’image',
+                                    onPressed: isLoading || isPickingImage
+                                        ? null
+                                        : onRemoveImage,
+                                    icon: const Icon(Icons.close_rounded),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1083,6 +1211,8 @@ class ChatComposer extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           if (!compact) imageButton,
+                          if (!compact && showCamera) cameraButton,
+                          if (!compact && showVoice) micButton,
                           if (!compact) const SizedBox(width: 7),
                           Expanded(
                             child: TextField(
@@ -1093,6 +1223,7 @@ class ChatComposer extends StatelessWidget {
                               textCapitalization: TextCapitalization.sentences,
                               textInputAction: TextInputAction.send,
                               onSubmitted: (_) => onSend(),
+                              onChanged: onManualEdit,
                               decoration: const InputDecoration(
                                 hintText: "Posez votre question sur l'EMSI...",
                                 prefixIcon: Icon(
@@ -1108,8 +1239,12 @@ class ChatComposer extends StatelessWidget {
                               height: 52,
                               width: 52,
                               child: FilledButton(
-                                onPressed: isLoading ? null : onSend,
+                                onPressed: isLoading || isPickingImage
+                                    ? null
+                                    : onSend,
                                 style: FilledButton.styleFrom(
+                                  backgroundColor: colors.primary,
+                                  foregroundColor: colors.onPrimary,
                                   padding: EdgeInsets.zero,
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(16),
@@ -1132,7 +1267,14 @@ class ChatComposer extends StatelessWidget {
                       if (compact)
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: imageButton,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              imageButton,
+                              if (showCamera) cameraButton,
+                              if (showVoice) micButton,
+                            ],
+                          ),
                         ),
                       const SizedBox(height: 8),
                       Wrap(
@@ -1141,33 +1283,34 @@ class ChatComposer extends StatelessWidget {
                         spacing: 7,
                         runSpacing: 2,
                         children: [
+                          if (listening) const Text('Écoute en français…'),
                           _ModeChip(
                             label: 'Réponse IA activée',
                             icon: Icons.auto_awesome_rounded,
                           ),
-                          Tooltip(
-                            message: 'Active la recherche facultative d’images dans la brochure.',
-                            child: FilterChip(
-                              avatar: Icon(
-                                includeImages
-                                    ? Icons.image_rounded
-                                    : Icons.image_outlined,
-                                size: 17,
+                          if (agentic)
+                            const _ModeChip(
+                              label: 'Visuels selon la demande',
+                              icon: Icons.image_outlined,
+                            )
+                          else
+                            Tooltip(
+                              message: 'Active la recherche facultative d’images dans la brochure.',
+                              child: FilterChip(
+                                avatar: Icon(
+                                  includeImages
+                                      ? Icons.image_rounded
+                                      : Icons.image_outlined,
+                                  size: 17,
+                                ),
+                                label: const Text('Recherche d’images'),
+                                selected: includeImages,
+                                onSelected: isLoading
+                                    ? null
+                                    : onIncludeImagesChanged,
+                                visualDensity: VisualDensity.compact,
                               ),
-                              label: const Text('Recherche d’images'),
-                              selected: includeImages,
-                              onSelected: isLoading
-                                  ? null
-                                  : onIncludeImagesChanged,
-                              visualDensity: VisualDensity.compact,
                             ),
-                          ),
-                          Text(
-                            'L’ajout d’images sera disponible dans une prochaine version.',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
                         ],
                       ),
                     ],

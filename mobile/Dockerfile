@@ -8,7 +8,9 @@ COPY . .
 ARG API_BASE_URL=http://localhost:8000
 ARG SUPABASE_URL=
 ARG SUPABASE_PUBLISHABLE_KEY=
-RUN flutter build web --release \
+# Keep the complete Material Icons font so cached web bundles from adjacent
+# releases can still resolve glyphs while the browser refreshes its assets.
+RUN flutter build web --release --no-tree-shake-icons \
     --dart-define=API_BASE_URL=${API_BASE_URL} \
     --dart-define=SUPABASE_URL=${SUPABASE_URL} \
     --dart-define=SUPABASE_PUBLISHABLE_KEY=${SUPABASE_PUBLISHABLE_KEY}

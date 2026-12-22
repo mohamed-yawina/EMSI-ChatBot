@@ -25,13 +25,13 @@ CAMPUS_LOCATIONS = (
 )
 
 
-def normalize_history(history) -> list[dict[str, str]]:
+def normalize_history(history, *, max_messages=MAX_HISTORY_MESSAGES, max_chars=MAX_HISTORY_CHARS, max_message_chars=MAX_HISTORY_MESSAGE_CHARS) -> list[dict[str, str]]:
     """Return a bounded request-local history; never stores it globally."""
-    if not isinstance(history, (list, tuple)):
+    if not isinstance(history, (list, tuple)) or min(max_messages, max_chars, max_message_chars) <= 0:
         return []
     normalized = []
-    remaining = MAX_HISTORY_CHARS
-    for item in reversed(history[-MAX_HISTORY_MESSAGES:]):
+    remaining = min(max_chars, MAX_HISTORY_CHARS)
+    for item in reversed(history[-min(max_messages, MAX_HISTORY_MESSAGES):]):
         if isinstance(item, dict):
             role, content = item.get("role"), item.get("content")
         else:
@@ -42,7 +42,7 @@ def normalize_history(history) -> list[dict[str, str]]:
         content = re.sub(r"\s+", " ", content).strip()
         if not content or remaining <= 0:
             continue
-        content = content[-min(MAX_HISTORY_MESSAGE_CHARS, remaining):]
+        content = content[-min(max_message_chars, MAX_HISTORY_MESSAGE_CHARS, remaining):]
         normalized.append({"role": role, "content": content})
         remaining -= len(content)
     return list(reversed(normalized))
@@ -125,6 +125,9 @@ def build_retrieval_query(question: str, history) -> str:
     """Create a standalone Qdrant query; history supplies referents, not appended evidence."""
     question = re.sub(r"\s+", " ", str(question or "")).strip()
     turns = normalize_history(history)
+    from app.rag.program_evidence import program_detail_kind
+    if program_detail_kind(question, turns) and not requested_campus_offerings(question, turns):
+        return f"Liste de toutes les filières proposées par EMSI — {question}"
     if is_campus_enumeration_question(question):
         return (
             "Noms et villes des campus EMSI explicitement mentionnés dans la brochure : "

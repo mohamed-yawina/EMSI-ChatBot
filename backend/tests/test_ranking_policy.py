@@ -41,6 +41,15 @@ class ProgramTopicBonusPolicyTests(unittest.TestCase):
         historical = "2016 dÃ©marrage de la filiÃ¨re gÃ©nie financier; 2024 adhÃ©sion au rÃ©seau CDIO"
         self.assertFalse(should_apply_program_topic_bonus(question, historical))
 
+    def test_exact_program_words_outrank_broad_synonyms(self):
+        from app.rag.retriever import keyword_score
+
+        query = "Quelles filières sont proposées ?"
+        exact = keyword_score(query, "La filière Génie Industriel")
+        broad = keyword_score(query, "Une formation professionnelle")
+        self.assertEqual(exact, 1.0)
+        self.assertGreater(exact, broad)
+
     def test_current_curriculum_description_keeps_bonus_eligibility(self):
         question = "Quelles formations sont proposÃ©es?"
         current = "Structure du cursus: formation progressive et modules d ingÃ©nierie"

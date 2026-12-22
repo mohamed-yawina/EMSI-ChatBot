@@ -1,9 +1,10 @@
-﻿
+
 import json
 import os
 import subprocess
 import sys
 import logging
+from app.services.observability import observe
 import time
 
 
@@ -80,10 +81,7 @@ def _search_documents_subprocess(
         ) from exc
 
     except OSError as exc:
-        logger.error(
-            "Impossible de démarrer BGE-M3 : %s",
-            exc
-        )
+        logger.error("Impossible de démarrer BGE-M3")
 
         raise RuntimeError(
             f"Impossible de démarrer BGE-M3 : {exc}"
@@ -115,18 +113,9 @@ def _search_documents_subprocess(
 
     if result.returncode != 0:
 
-        logger.error(
-            "Erreur du processus BGE-M3 : %s",
-            worker_logs[-1500:]
-        )
+        logger.error("Erreur du processus BGE-M3 : code %s", result.returncode)
 
-        raise RuntimeError(
-            "Erreur recherche RAG : "
-            + (
-                worker_logs[-1500:]
-                or f"Code {result.returncode}"
-            )
-        )
+        raise RuntimeError("Erreur recherche RAG.")
 
     # =================================================
     # DÉCODAGE DES RÉSULTATS JSON
@@ -323,6 +312,7 @@ def prepare_for_clip() -> bool:
     return True
 
 
+@observe("document_retrieval")
 def search_documents_isolated(question: str, limit: int = 3) -> list:
     """Réutilise BGE-M3 sur CPU si la RAM le permet, sinon utilise le worker isolé historique."""
     global _persistent_state
@@ -376,7 +366,7 @@ def search_documents_isolated(question: str, limit: int = 3) -> list:
                     return documents
 
                 except Exception:
-                    logger.exception(
+                    logger.warning(
                         "Recherche BGE-M3 persistante indisponible; repli vers le worker isolé."
                     )
                     _persistent_state = "disabled"

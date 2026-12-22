@@ -10,6 +10,7 @@ import 'package:emsi_chatbot/main.dart';
 import 'package:emsi_chatbot/auth/auth_service.dart';
 import 'package:emsi_chatbot/theme/app_theme.dart';
 import 'package:emsi_chatbot/widgets/markdown_content.dart';
+import 'package:emsi_chatbot/widgets/personal_dashboard.dart';
 import 'package:emsi_chatbot/models/conversation_models.dart';
 import 'package:emsi_chatbot/services/conversation_repository.dart';
 import 'package:emsi_chatbot/services/image_selection_service.dart';
@@ -56,6 +57,8 @@ void main() {
     expect(dark.brightness, Brightness.dark);
     expect(dark.colorScheme.primary, isNot(light.colorScheme.primary));
     expect(dark.colorScheme.onSurface, isNot(light.colorScheme.onSurface));
+    expect(dark.scaffoldBackgroundColor, AppTheme.darkBackground);
+    expect(light.filledButtonTheme.style?.minimumSize?.resolve({}), const Size(AppTheme.controlSize, AppTheme.controlSize));
   });
 
   testWidgets('shows the welcome screen and sends a real suggestion request', (
@@ -479,7 +482,7 @@ void main() {
     expect(find.byKey(const ValueKey('sidebar-profile-email')), findsOneWidget);
     expect(find.text('demo@example.test'), findsOneWidget);
     final uploadButton = tester.widget<IconButton>(
-      find.widgetWithIcon(IconButton, Icons.add_photo_alternate_outlined),
+      find.widgetWithIcon(IconButton, Icons.add_photo_alternate),
     );
     expect(uploadButton.onPressed, isNotNull);
     expect(
@@ -695,6 +698,22 @@ void main() {
     expect(find.byKey(const ValueKey('sidebar-profile-email')), findsOneWidget);
     expect(find.text('demo@example.test'), findsNWidgets(2));
     expect(find.text('Conversations'), findsWidgets);
+    expect(find.text('Votre espace EMSI'), findsOneWidget);
+    expect(find.text('Bonjour, Demo'), findsOneWidget);
+    expect(tester.widget<ListTile>(find.byKey(const ValueKey('navigation-dashboard'))).selected, isTrue);
+    expect(tester.widget<ListTile>(find.byKey(const ValueKey('navigation-historique'))).selected, isFalse);
+    final savedConversation = find.byKey(const ValueKey('dashboard-conversation-conversation-a'));
+    final dashboardScroll = find.descendant(
+      of: find.byType(PersonalDashboard),
+      matching: find.byType(Scrollable),
+    );
+    Future<void> revealConversation() async {
+      await tester.scrollUntilVisible(savedConversation, 180, scrollable: dashboardScroll);
+      await tester.ensureVisible(savedConversation);
+      await tester.pumpAndSettle();
+      expect(savedConversation.hitTestable(), findsOneWidget);
+    }
+    await revealConversation();
     expect(
       find.byKey(const ValueKey('dashboard-conversation-conversation-a')),
       findsOneWidget,
@@ -711,6 +730,7 @@ void main() {
     expect(tester.takeException(), isNull);
     tester.view.physicalSize = const Size(1440, 900);
     await tester.pumpAndSettle();
+    await revealConversation();
     await tester.tap(
       find.byKey(const ValueKey('dashboard-conversation-conversation-a')),
     );

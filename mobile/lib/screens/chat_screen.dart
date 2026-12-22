@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -10,9 +11,17 @@ import '../models/conversation_models.dart';
 import '../services/chat_api_service.dart';
 import '../services/conversation_repository.dart';
 import '../services/image_selection_service.dart';
+import '../services/voice_service.dart';
 import '../widgets/chat_message_bubble.dart';
+import '../widgets/approval_dialog.dart';
 import '../widgets/chat_shell_widgets.dart';
 import '../widgets/personal_dashboard.dart';
+import 'campus_map_screen.dart';
+import 'connectivity_screen.dart';
+import 'voice_avatar_screen.dart';
+import 'live_camera_screen.dart';
+import '../theme/app_theme.dart';
+import '../widgets/emsi_brand.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -25,6 +34,8 @@ class ChatScreen extends StatefulWidget {
     this.conversationRepository,
     this.accessTokenProvider,
     this.imagePicker,
+    this.cameraCapture,
+    this.voiceService,
     this.themeMode = ThemeMode.light,
     this.onThemeModeChanged,
   });
@@ -37,6 +48,8 @@ class ChatScreen extends StatefulWidget {
   final ConversationRepository? conversationRepository;
   final String? Function()? accessTokenProvider;
   final ChatImagePicker? imagePicker;
+  final ChatCameraCapture? cameraCapture;
+  final ChatVoiceService? voiceService;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
 
@@ -44,7 +57,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final TextEditingController _controller = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
@@ -67,6 +80,8 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isLoading = false;
   bool _isPickingImage = false;
   bool _includeImages = false;
+  bool _agentic = false;
+  bool _loadingAgentic = false;
   bool _isLoadingConversations = false;
   bool _conversationReloadQueued = false;
   bool _isCreatingConversation = false;
@@ -84,6 +99,23 @@ class _ChatScreenState extends State<ChatScreen> {
   late final ChatImagePicker _imagePicker =
       widget.imagePicker ?? PlatformChatImagePicker();
   SelectedChatImage? _selectedImage;
+  late final ChatVoiceService _voice =
+      widget.voiceService ?? PlatformChatVoiceService();
+  bool _listening = false;
+  bool _listeningStarted = false;
+  ChatMessage? _speaking;
+  bool _speechStarted = false;
+  VoicePlaybackCue? _speechCue;
+  int _voiceEpoch = 0;
+  Future<void>? _voiceCleanup;
+  bool _avatarVisible = false;
+  String? _avatarError;
+  ChatMessage? _speechRetryMessage;
+  bool _avatarAutoSpeak = true;
+  bool _avatarContinuous = false;
+  bool _voiceForeground = true;
+  int _avatarEpoch = 0;
+  Timer? _voiceResumeTimer;
 
   static const String _screenKey = 'chat-workspace';
 
@@ -92,11 +124,16 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_repository != null) _loadConversations();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _voiceEpoch++;
+    _voiceResumeTimer?.cancel();
+    if (_listening || _speaking != null) unawaited(_cancelVoicePlatform());
     _api.dispose();
     _searchDebounce?.cancel();
     _controller.dispose();
@@ -106,7 +143,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _resetConversation() {
-    if (_isLoading) return;
+    if (_isLoading || _isLoadingMessages || _isCreatingConversation || _isPickingImage) return;
+    _stopVoice();
     if (_repository != null) {
       _createConversation();
       return;
@@ -119,7 +157,14 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _createConversation() async {
     final repository = _repository;
-    if (repository == null || _isCreatingConversation) return;
+    if (repository == null ||
+        _isCreatingConversation ||
+        _isLoadingMessages ||
+        _isLoading ||
+        _isPickingImage) {
+      return;
+    }
+    _stopVoice();
     setState(() {
       _isCreatingConversation = true;
       _conversationsError = null;
@@ -129,6 +174,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted) return;
       setState(() {
         _activeConversationId = created.id;
+        _controller.clear();
         _selectedImage = null;
         _messages.clear();
         _conversationMemory.clear();
@@ -214,8 +260,12 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _showDashboard() {
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
+    _stopVoice();
     setState(() {
       _activeConversationId = null;
+      _controller.clear();
+      _selectedImage = null;
       _dashboardVisible = true;
       _transientChatVisible = false;
       _showArchived = false;
@@ -227,8 +277,12 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _showHistory() {
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
+    _stopVoice();
     setState(() {
       _activeConversationId = null;
+      _controller.clear();
+      _selectedImage = null;
       _dashboardVisible = false;
       _transientChatVisible = false;
       _showArchived = false;
@@ -240,8 +294,12 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _showFavorites() {
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
+    _stopVoice();
     setState(() {
       _activeConversationId = null;
+      _controller.clear();
+      _selectedImage = null;
       _dashboardVisible = false;
       _transientChatVisible = false;
       _showArchived = false;
@@ -253,8 +311,12 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _setArchivedFilter(bool value) {
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
+    _stopVoice();
     setState(() {
       _activeConversationId = null;
+      _controller.clear();
+      _selectedImage = null;
       _dashboardVisible = false;
       _transientChatVisible = false;
       _showArchived = value;
@@ -267,7 +329,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _openConversation(ConversationSummary conversation) async {
     final repository = _repository;
-    if (repository == null || _isLoading) return;
+    if (repository == null || _isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
+    _stopVoice();
     setState(() {
       _isLoadingMessages = true;
       _conversationsError = null;
@@ -286,7 +349,9 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
       setState(() {
+        if (_activeConversationId != conversation.id) _controller.clear();
         _activeConversationId = conversation.id;
+        _selectedImage = null;
         _dashboardVisible = false;
         _transientChatVisible = false;
         _messages
@@ -382,12 +447,213 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _showNotice(String text) {
+    if (_avatarVisible && mounted) {
+      setState(() {
+        _avatarError = text;
+        _speechRetryMessage = null;
+      });
+    }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Future<void> _cancelVoicePlatform() async {
+    try {
+      await _voice.cancel();
+    } catch (_) {
+      /* Permission may have been revoked. */
+    }
+    try {
+      await _voice.stopSpeaking();
+    } catch (_) {
+      /* Platform may be unavailable. */
+    }
+  }
+
+  void _queueVoiceCleanup() {
+    final cleanup = (_voiceCleanup ?? Future<void>.value()).then((_) => _cancelVoicePlatform());
+    _voiceCleanup = cleanup;
+    unawaited(cleanup.whenComplete(() {
+      if (identical(_voiceCleanup, cleanup)) _voiceCleanup = null;
+    }));
+  }
+
+  void _stopVoice({bool preserveAvatarCycle = false}) {
+    _voiceResumeTimer?.cancel();
+    final active = _listening || _speaking != null;
+    if (!preserveAvatarCycle && _avatarVisible) _avatarEpoch++;
+    if (!active && (preserveAvatarCycle || !_avatarContinuous)) return;
+    _voiceEpoch++;
+    setState(() {
+      _listening = false;
+      _listeningStarted = false;
+      _speaking = null;
+      _speechStarted = false;
+      _speechCue = null;
+      if (!preserveAvatarCycle) _avatarContinuous = false;
+    });
+    if (active) _queueVoiceCleanup();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _voiceForeground = true;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      _voiceForeground = false;
+      _stopVoice();
+    }
+  }
+
+  Future<void> _toggleMicrophone() async {
+    if (_listening) {
+      _stopVoice();
+      return;
+    }
+    if (_isLoading || _isLoadingMessages || _isCreatingConversation || _isPickingImage || !_voice.supported || !_voiceForeground) return;
+    if (_avatarVisible && !_avatarAuthorized) return;
+    final epoch = ++_voiceEpoch;
+    final draft = _controller.text.trimRight();
+    var heardSpeech = false;
+    setState(() {
+      _avatarError = null;
+      _listening = true;
+      _listeningStarted = false;
+      _speaking = null;
+      _speechStarted = false;
+      _speechCue = null;
+    });
+    try {
+      await _voiceCleanup;
+      await _voice.stopSpeaking();
+      if (!mounted || epoch != _voiceEpoch || (_avatarVisible && !_avatarAuthorized) || !_voiceForeground) return;
+      await _voice.listen(
+        onStarted: () {
+          if (mounted && epoch == _voiceEpoch && _listening) setState(() => _listeningStarted = true);
+        },
+        onText: (text) {
+          if (!mounted || epoch != _voiceEpoch || !_listening) return;
+          if (!_listeningStarted) setState(() => _listeningStarted = true);
+          final value = draft.isEmpty ? text : '$draft $text';
+          heardSpeech = text.trim().isNotEmpty;
+          _controller.value = TextEditingValue(
+            text: value,
+            selection: TextSelection.collapsed(offset: value.length),
+          );
+        },
+        onDone: () {
+          if (mounted && epoch == _voiceEpoch && _listening) {
+            setState(() { _listening = false; _listeningStarted = false; });
+            _queueVoiceCleanup();
+            if (_avatarVisible && _avatarContinuous) {
+              if (heardSpeech && _avatarAuthorized) {
+                _sendAvatarQuestion();
+              } else {
+                _stopVoice();
+                _showNotice('Aucune parole reconnue. Relancez la dictée.');
+              }
+            }
+          }
+        },
+        onError: (message) {
+          if (!mounted || epoch != _voiceEpoch) return;
+          _stopVoice();
+          _showNotice(message);
+        },
+      );
+    } catch (_) {
+      if (!mounted || epoch != _voiceEpoch) return;
+      _stopVoice();
+      _showNotice(
+        'Microphone refusé, ou reconnaissance française indisponible.',
+      );
+    }
+  }
+
+  Future<void> _readMessage(ChatMessage message, {int? resumeAvatarEpoch}) async {
+    if (_speaking == message) {
+      _stopVoice();
+      return;
+    }
+    if (!_voice.supported || message.isUser || message.isError || _isLoading || !_voiceForeground) return;
+    if (_avatarVisible && (!_avatarAuthorized || !_messages.contains(message))) return;
+    if (_speaking != null) return;
+    _voiceResumeTimer?.cancel();
+    final epoch = ++_voiceEpoch;
+    final wasListening = _listening;
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    setState(() {
+      _avatarError = null;
+      _speechRetryMessage = null;
+      _listening = false;
+      _listeningStarted = false;
+      _speaking = message;
+      _speechStarted = false;
+      _speechCue = null;
+      if (resumeAvatarEpoch == null) _avatarContinuous = false;
+    });
+    var completed = false;
+    try {
+      final cleanup = _voiceCleanup;
+      if (cleanup != null) await cleanup;
+      if (wasListening) await _voice.cancel();
+      if (!mounted || epoch != _voiceEpoch || (_avatarVisible && !_avatarAuthorized) || !_voiceForeground) return;
+      final result = await _voice.speak(message.text, onStarted: () {
+        if (mounted && epoch == _voiceEpoch && _speaking == message) setState(() => _speechStarted = true);
+      }, onCue: (cue) {
+        if (mounted && epoch == _voiceEpoch && _speaking == message && _speechStarted &&
+            _avatarVisible && _avatarAuthorized && _voiceForeground) {
+          setState(() => _speechCue = cue);
+        }
+      });
+      if (!mounted || epoch != _voiceEpoch) return;
+      completed = result == VoicePlaybackResult.completed;
+      if (!completed) {
+        _stopVoice();
+        if (result != VoicePlaybackResult.cancelled) {
+          _reportPlaybackFailure(message, result);
+        }
+      }
+    } catch (_) {
+      if (mounted && epoch == _voiceEpoch) {
+        _stopVoice();
+        _reportPlaybackFailure(message, VoicePlaybackResult.failed);
+      }
+    } finally {
+      if (mounted && epoch == _voiceEpoch) setState(() { _speaking = null; _speechStarted = false; _speechCue = null; });
+    }
+    if (completed && resumeAvatarEpoch != null && mounted && epoch == _voiceEpoch &&
+        _avatarVisible && _avatarContinuous && _avatarAuthorized && resumeAvatarEpoch == _avatarEpoch) {
+      _voiceResumeTimer = Timer(const Duration(milliseconds: 450), () {
+        if (mounted && epoch == _voiceEpoch && resumeAvatarEpoch == _avatarEpoch && _avatarContinuous &&
+            _avatarAuthorized && _voiceForeground && _controller.text.trim().isEmpty) {
+          unawaited(_toggleMicrophone());
+        }
+      });
+    }
+  }
+
+  void _reportPlaybackFailure(ChatMessage message, VoicePlaybackResult result) {
+    _showNotice(switch (result) {
+      VoicePlaybackResult.blocked => _avatarVisible
+          ? 'Lecture automatique bloquée. Appuyez sur Lire la réponse maintenant.'
+          : 'Lecture bloquée par le navigateur. Relancez la lecture depuis la réponse.',
+      VoicePlaybackResult.unavailable => 'Aucune voix française disponible sur cet appareil.',
+      VoicePlaybackResult.timedOut => 'La lecture vocale a dépassé le délai autorisé.',
+      _ => 'La lecture vocale a échoué. Réessayez.',
+    });
+    if (_avatarVisible && _avatarAuthorized && _messages.contains(message)) {
+      setState(() => _speechRetryMessage = message);
+    }
+  }
+
   Future<void> _sendMessage([String? suggestedQuestion]) async {
+    if (suggestedQuestion != null && _selectedImage != null) {
+      _showNotice('Envoyez ou retirez la pièce jointe avant d’utiliser une suggestion.');
+      return;
+    }
     await _submitQuestion(
       suggestedQuestion ?? _controller.text,
       attachment: _selectedImage,
@@ -398,16 +664,23 @@ class _ChatScreenState extends State<ChatScreen> {
     String question,
     String? requestId, {
     SelectedChatImage? attachment,
+    required bool agentic,
+    bool? includeImages,
   }) async {
     await _submitQuestion(
       question,
       retry: true,
       retryRequestId: requestId,
       attachment: attachment,
+      agentic: agentic,
+      includeImages: includeImages,
     );
   }
 
-  Future<void> _pickImage() async {
+  Future<void> _pickImage({
+    ChatImageSource source = ChatImageSource.gallery,
+  }) async {
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
     final token =
         widget.accessTokenProvider?.call() ??
         widget.supabaseClient?.auth.currentSession?.accessToken;
@@ -415,13 +688,34 @@ class _ChatScreenState extends State<ChatScreen> {
       _showNotice('Connectez-vous pour joindre une image à une conversation.');
       return;
     }
+    _stopVoice();
+    final conversation = _activeConversationId;
+    final userId = widget.supabaseClient?.auth.currentUser?.id;
+    bool stillAuthorized() => mounted && _activeConversationId == conversation &&
+        _accessToken?.isNotEmpty == true &&
+        widget.supabaseClient?.auth.currentUser?.id == userId &&
+        (userId != null || _accessToken == token);
     setState(() => _isPickingImage = true);
     try {
-      final image = await _imagePicker.pickImage();
+      final image = source == ChatImageSource.camera
+          ? await (widget.cameraCapture?.call(context) ?? openLiveCamera(context,
+              isAuthorized: stillAuthorized, sessionChanges: widget.supabaseClient?.auth.onAuthStateChange))
+          : await _imagePicker.pickImage();
       if (!mounted || image == null) return;
+      if (!stillAuthorized()) {
+        return;
+      }
       setState(() => _selectedImage = image);
     } on FormatException catch (error) {
       if (mounted) _showNotice(error.message);
+    } on PlatformException catch (error) {
+      if (mounted) {
+        _showNotice(
+          error.code.contains('denied') || error.code.contains('restricted')
+              ? 'Accès à la caméra ou aux photos refusé. Vérifiez les autorisations.'
+              : 'Appareil photo ou galerie indisponible. Réessayez.',
+        );
+      }
     } catch (_) {
       if (mounted) _showNotice('Impossible de sélectionner cette image.');
     } finally {
@@ -434,14 +728,30 @@ class _ChatScreenState extends State<ChatScreen> {
     bool retry = false,
     String? retryRequestId,
     SelectedChatImage? attachment,
+    bool? agentic,
+    bool? includeImages,
+    bool avatarTurn = false,
   }) async {
-    if (_isLoading) return;
+    if (_isLoading || _isPickingImage || _isLoadingMessages || _isCreatingConversation) return;
+    if (avatarTurn && (!_avatarAuthorized || attachment != null || _selectedImage != null)) return;
+    _stopVoice(preserveAvatarCycle: avatarTurn);
     final question = rawQuestion.trim();
     if (question.isEmpty) return;
     final requestId = retryRequestId ?? _newRequestId();
+    final agentMode = agentic ?? _agentic;
+    final imageMode = includeImages ?? _includeImages;
+    final avatarEpoch = _avatarEpoch;
+    final ownerId = widget.supabaseClient?.auth.currentUser?.id;
+    final requestToken = _accessToken;
+    var requestConversation = _activeConversationId;
+    bool sameOwner() => mounted && (_repository == null ||
+        (widget.supabaseClient?.auth.currentUser?.id == ownerId &&
+        (ownerId != null ? _accessToken?.isNotEmpty == true : _accessToken == requestToken)));
+    ChatMessage? freshAnswer;
 
     _controller.clear();
     setState(() {
+      _avatarError = null;
       if (_repository != null && _activeConversationId == null) {
         _dashboardVisible = false;
         _transientChatVisible = true;
@@ -472,55 +782,86 @@ class _ChatScreenState extends State<ChatScreen> {
         _selectedImage = null;
       }
       _isLoading = true;
+      _loadingAgentic = agentMode;
     });
     _scrollToBottom();
 
     try {
+      if (avatarTurn) await _voiceCleanup;
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
       if (_repository != null && _activeConversationId == null) {
         final conversation = await _repository.createConversation();
-        if (!mounted) return;
+        if (!sameOwner() || _activeConversationId != requestConversation) return;
+        requestConversation = conversation.id;
         setState(() => _activeConversationId = conversation.id);
       }
       final response = await _api.sendQuestion(
         question: question,
         history: _conversationMemory.messages,
-        includeImages: _includeImages,
-        conversationId: _activeConversationId,
+        includeImages: imageMode,
+        agentic: agentMode,
+        conversationId: requestConversation,
         accessToken:
             widget.accessTokenProvider?.call() ??
             widget.supabaseClient?.auth.currentSession?.accessToken,
         requestId: requestId,
         attachment: attachment,
       );
-      if (!mounted) return;
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
+      final answer = ChatMessage(text: response.answer, isUser: false, sources: response.sources, images: response.images, agent: response.agent);
+      freshAnswer = answer;
       setState(() {
         _conversationMemory.recordExchange(question, response.answer);
-        _messages.add(
-          ChatMessage(
-            text: response.answer,
-            isUser: false,
-            sources: response.sources,
-            images: response.images,
-          ),
-        );
+        _messages.add(answer);
       });
       if (_repository != null) await _loadConversations();
     } on ChatRequestException catch (error) {
-      _appendError(error.message, question, requestId, attachment);
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
+      _appendError(
+        error.message,
+        question,
+        requestId,
+        attachment,
+        agentMode,
+        imageMode,
+      );
     } on ConversationRepositoryException catch (error) {
-      _appendError(error.message, question, requestId, attachment);
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
+      _appendError(
+        error.message,
+        question,
+        requestId,
+        attachment,
+        agentMode,
+        imageMode,
+      );
     } catch (_) {
+      if (!sameOwner() || _activeConversationId != requestConversation) return;
       _appendError(
         'Une erreur inattendue est survenue. Réessayez.',
         question,
         requestId,
         attachment,
+        agentMode,
+        imageMode,
       );
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
         _scrollToBottom();
       }
+    }
+    final answer = freshAnswer;
+    if (avatarTurn && answer?.agent?.rateLimited == true && sameOwner() && _avatarVisible && avatarEpoch == _avatarEpoch) {
+      _stopVoice();
+      _showNotice('Limite Groq atteinte. Réessayez lorsque le service est disponible.');
+      return;
+    }
+    if (avatarTurn && answer != null && sameOwner() && _activeConversationId == requestConversation &&
+        _avatarVisible && _avatarAutoSpeak && avatarEpoch == _avatarEpoch && _voiceForeground && _avatarAuthorized) {
+      unawaited(_readMessage(answer, resumeAvatarEpoch: avatarEpoch));
+    } else if (avatarTurn && answer == null && mounted && _avatarVisible) {
+      _stopVoice();
     }
   }
 
@@ -529,6 +870,8 @@ class _ChatScreenState extends State<ChatScreen> {
     String question,
     String requestId,
     SelectedChatImage? attachment,
+    bool agentic,
+    bool includeImages,
   ) {
     if (!mounted) return;
     setState(() {
@@ -541,6 +884,8 @@ class _ChatScreenState extends State<ChatScreen> {
           retryRequestId: requestId,
           retryImageBytes: attachment?.bytes,
           retryImageMimeType: attachment?.mimeType,
+          retryAgentic: agentic,
+          retryIncludeImages: includeImages,
         ),
       );
     });
@@ -555,6 +900,43 @@ class _ChatScreenState extends State<ChatScreen> {
         .join();
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
+  String? get _accessToken =>
+      widget.accessTokenProvider?.call() ??
+      widget.supabaseClient?.auth.currentSession?.accessToken;
+
+  Future<void> _showApproval() async {
+    final conversation = _activeConversationId;
+    if (conversation == null || _isLoading) return;
+    final requestId = _newRequestId();
+    String token() {
+      final value = _accessToken;
+      if (value == null || value.isEmpty) {
+        throw const ChatRequestException(
+          'Votre session a expiré.',
+          statusCode: 401,
+        );
+      }
+      return value;
+    }
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ApprovalDialog(
+        propose: () => _api.proposeApproval(
+          conversationId: conversation,
+          accessToken: token(),
+          requestId: requestId,
+        ),
+        decide: (review, approve) => _api.decideApproval(
+          review: review,
+          accessToken: token(),
+          approve: approve,
+        ),
+      ),
+    );
   }
 
   void _scrollToBottom() {
@@ -632,6 +1014,11 @@ class _ChatScreenState extends State<ChatScreen> {
         onProfile: widget.onProfile,
         conversations: _conversations,
         activeConversationId: _activeConversationId,
+        destination: _repository == null || _activeConversationId != null || _transientChatVisible
+            ? SidebarDestination.chat
+            : _dashboardVisible
+            ? SidebarDestination.dashboard
+            : _favoritesOnly ? SidebarDestination.favorites : SidebarDestination.history,
         searchQuery: _searchQuery,
         searchController: _searchController,
         showArchived: _showArchived,
@@ -641,7 +1028,10 @@ class _ChatScreenState extends State<ChatScreen> {
         onDashboard: _repository == null ? null : _showDashboard,
         onHistory: _repository == null ? null : _showHistory,
         onFavorites: _repository == null ? null : _showFavorites,
+        onCampusMap: _openCampusMap,
         onSearchChanged: _repository == null ? null : _onSearchChanged,
+        onConnectivity: _openConnectivity,
+        onVoiceAvatar: _repository == null ? null : _openVoiceAvatar,
         onArchivedChanged: _repository == null ? null : _setArchivedFilter,
         onOpenConversation: _repository == null ? null : _openConversation,
         onRenameConversation: _repository == null ? null : _renameConversation,
@@ -651,8 +1041,121 @@ class _ChatScreenState extends State<ChatScreen> {
         onLoadMore: _loadMoreConversations,
       );
 
+  void _openCampusMap() {
+    _stopVoice();
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const CampusMapScreen()));
+  }
+
+  void _openConnectivity({bool nfcFirst = false}) {
+    _stopVoice();
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => ConnectivityScreen(nfcFirst: nfcFirst)));
+  }
+
+  Future<void> _openDashboardCamera() async {
+    if (_repository == null || _accessToken?.isNotEmpty != true) {
+      _showNotice('Connectez-vous pour joindre une image à une conversation.');
+      return;
+    }
+    if (_isLoading || _isPickingImage || _isCreatingConversation || _isLoadingMessages) return;
+    setState(() {
+      _dashboardVisible = false;
+      _transientChatVisible = true;
+    });
+    await _pickImage(source: ChatImageSource.camera);
+  }
+
+  Object? get _displayName => widget.supabaseClient?.auth.currentUser?.userMetadata?['full_name'];
+
+  void _openVoiceAvatar() {
+    if (_repository == null || _accessToken?.isNotEmpty != true) {
+      _showNotice('Connectez-vous pour utiliser l’assistant vocal.');
+      return;
+    }
+    if (_isLoading || _isLoadingMessages || _isCreatingConversation || _isPickingImage) return;
+    if (_selectedImage != null) {
+      _showNotice('Envoyez ou retirez la pièce jointe avant de continuer avec la voix.');
+      return;
+    }
+    _stopVoice();
+    setState(() {
+      _avatarVisible = true;
+      _avatarEpoch++;
+      _avatarContinuous = false;
+      _avatarError = null;
+    });
+  }
+
+  void _closeVoiceAvatar() {
+    _stopVoice();
+    setState(() => _avatarVisible = false);
+  }
+
+  void _sendAvatarQuestion() {
+    if (!_avatarAuthorized) {
+      _showNotice('Votre session a expiré.');
+      return;
+    }
+    if (_selectedImage != null) {
+      _showNotice('Retirez la pièce jointe avant une question vocale.');
+      return;
+    }
+    unawaited(_submitQuestion(_controller.text, agentic: true, avatarTurn: true));
+  }
+
+  bool get _avatarAuthorized => _repository != null && _accessToken?.isNotEmpty == true;
+
+  void _setAvatarAutoSpeak(bool enabled) {
+    if (!enabled) _stopVoice();
+    setState(() => _avatarAutoSpeak = enabled);
+  }
+
+  void _setAvatarContinuous(bool enabled) {
+    if (!enabled) { _stopVoice(); return; }
+    if (!_avatarAuthorized || !_voice.supported || !_voiceForeground || _isLoading) return;
+    setState(() { _avatarContinuous = true; _avatarAutoSpeak = true; });
+    if (!_listening && _speaking == null && _controller.text.trim().isEmpty) unawaited(_toggleMicrophone());
+  }
+
+  void _interruptAvatar() {
+    _stopVoice();
+    if (_isLoading) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Audio interrompu. La recherche en cours continue.')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_avatarVisible) {
+      final authenticated = _repository != null && _accessToken?.isNotEmpty == true;
+      final latestError = _messages.isNotEmpty && _messages.last.isError ? _messages.last.text : null;
+      final error = authenticated ? _avatarError ?? latestError : 'Votre session a expiré.';
+      final phase = _isLoading ? VoiceAvatarPhase.thinking : _listeningStarted ? VoiceAvatarPhase.listening : _speechStarted ? VoiceAvatarPhase.speaking : error != null ? VoiceAvatarPhase.error : VoiceAvatarPhase.idle;
+      return VoiceAvatarScreen(
+        phase: phase,
+        greeting: emsiGreeting(displayName: authenticated ? _displayName : null, email: authenticated ? widget.profileEmail : null),
+        controller: _controller,
+        messages: authenticated ? _messages : const [],
+        voiceSupported: authenticated && _voice.supported,
+        error: error,
+        onRetryPlayback: authenticated && _voice.supported && _avatarError != null &&
+                _speaking == null && !_isLoading && _messages.contains(_speechRetryMessage)
+            ? () => _readMessage(_speechRetryMessage!)
+            : null,
+        audioStarting: (_listening && !_listeningStarted) || (_speaking != null && !_speechStarted),
+        autoSpeak: _avatarAutoSpeak,
+        continuous: _avatarContinuous,
+        onAutoSpeakChanged: _setAvatarAutoSpeak,
+        onContinuousChanged: _setAvatarContinuous,
+        authenticated: authenticated,
+        speaking: _speaking,
+        speechCue: authenticated && _speechStarted ? _speechCue : null,
+        onMicrophone: _toggleMicrophone,
+        onStop: _interruptAvatar,
+        onSend: _sendAvatarQuestion,
+        onRead: _readMessage,
+        onClose: _closeVoiceAvatar,
+      );
+    }
     final width = MediaQuery.sizeOf(context).width;
     final desktop = width >= 1080;
     final tablet = width >= 720 && !desktop;
@@ -670,10 +1173,7 @@ class _ChatScreenState extends State<ChatScreen> {
         title: Row(
           children: [
             if (desktop) ...[
-              Icon(
-                Icons.auto_awesome_rounded,
-                color: theme.colorScheme.secondary,
-              ),
+              const EmsiBrandMark(size: 36),
               const SizedBox(width: 10),
             ],
             Flexible(
@@ -754,15 +1254,14 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _buildWorkspace() {
-    if (_repository != null &&
-        _activeConversationId == null &&
-        _dashboardVisible) {
+    if (_repository != null && _activeConversationId == null) {
       if (_isLoadingMessages) {
         return const Center(child: CircularProgressIndicator());
       }
       if (_dashboardVisible) {
         return PersonalDashboard(
           email: widget.profileEmail,
+          displayName: _displayName,
           stats: _dashboardStats,
           recentConversations: _conversations
               .where((conversation) => !conversation.isArchived)
@@ -774,6 +1273,11 @@ class _ChatScreenState extends State<ChatScreen> {
           onOpenConversation: _openConversation,
           onHistory: _showHistory,
           onRetry: () => _loadConversations(),
+          onVoiceAvatar: _openVoiceAvatar,
+          onCampusMap: _openCampusMap,
+          onConnectivity: _openConnectivity,
+          onNfc: () => _openConnectivity(nfcFirst: true),
+          onCamera: _openDashboardCamera,
         );
       }
       if (!_transientChatVisible) return _buildHistoryWorkspace();
@@ -784,6 +1288,37 @@ class _ChatScreenState extends State<ChatScreen> {
     return Column(
       key: const ValueKey(_screenKey),
       children: [
+        if (_repository != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ChoiceChip(
+                  label: const Text('Classique'),
+                  selected: !_agentic,
+                  onSelected: _isLoading
+                      ? null
+                      : (_) => setState(() => _agentic = false),
+                ),
+                ChoiceChip(
+                  label: const Text('Agentique'),
+                  selected: _agentic,
+                  onSelected: _isLoading
+                      ? null
+                      : (_) => setState(() => _agentic = true),
+                ),
+                if (_agentic && _activeConversationId != null)
+                  TextButton.icon(
+                    onPressed: _isLoading ? null : _showApproval,
+                    icon: const Icon(Icons.verified_user_outlined),
+                    label: const Text('Tester une approbation'),
+                  ),
+              ],
+            ),
+          ),
         Expanded(
           child: _messages.isEmpty
               ? SingleChildScrollView(
@@ -798,7 +1333,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   itemCount: _messages.length + (_isLoading ? 1 : 0),
                   itemBuilder: (context, index) {
                     if (index == _messages.length) {
-                      return const _LoadingMessage();
+                      return _LoadingMessage(agentic: _loadingAgentic);
                     }
                     final message = _messages[index];
                     return Center(
@@ -809,11 +1344,21 @@ class _ChatScreenState extends State<ChatScreen> {
                         constraints: const BoxConstraints(maxWidth: 900),
                         child: ChatMessageBubble(
                           message: message,
+                          speaking: _speaking == message,
+                          onRead:
+                              _repository != null &&
+                                  _voice.supported &&
+                                  !message.isUser &&
+                                  !message.isError
+                              ? () => _readMessage(message)
+                              : null,
                           onRetry: message.retryQuestion == null
                               ? null
                               : () => _retryQuestion(
                                   message.retryQuestion!,
                                   message.retryRequestId,
+                                  agentic: message.retryAgentic,
+                                  includeImages: message.retryIncludeImages,
                                   attachment: message.retryImageBytes == null
                                       ? null
                                       : SelectedChatImage(
@@ -832,14 +1377,23 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         ChatComposer(
           controller: _controller,
+          agentic: _agentic,
           isLoading: _isLoading,
           isPickingImage: _isPickingImage,
           includeImages: _includeImages,
           onIncludeImagesChanged: (value) =>
               setState(() => _includeImages = value),
           onSend: _sendMessage,
+          showVoice: _repository != null,
+          listening: _listening,
+          onMicrophone: _voice.supported ? _toggleMicrophone : null,
+          onManualEdit: (_) {
+            if (_listening) _stopVoice();
+          },
           selectedImage: _selectedImage,
-          onPickImage: _pickImage,
+          onPickImage: () => _pickImage(),
+          showCamera: _repository != null,
+          onCaptureImage: _repository == null ? null : () => _pickImage(source: ChatImageSource.camera),
           onRemoveImage: () => setState(() => _selectedImage = null),
         ),
       ],
@@ -854,7 +1408,7 @@ class _ChatScreenState extends State<ChatScreen> {
         : 'Historique des conversations';
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 900),
+        constraints: const BoxConstraints(maxWidth: AppTheme.contentWidth),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -974,7 +1528,8 @@ class _RenameConversationDialogState extends State<_RenameConversationDialog> {
 }
 
 class _LoadingMessage extends StatelessWidget {
-  const _LoadingMessage();
+  const _LoadingMessage({required this.agentic});
+  final bool agentic;
 
   @override
   Widget build(BuildContext context) {
@@ -997,7 +1552,9 @@ class _LoadingMessage extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Text(
-                'Recherche dans la brochure EMSI…',
+                agentic
+                    ? 'Requête agentique en cours…'
+                    : 'Recherche dans la brochure EMSI…',
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: colors.onSurfaceVariant),
               ),

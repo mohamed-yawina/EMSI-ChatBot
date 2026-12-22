@@ -1,8 +1,8 @@
 # EMSI-ChatBot
 
-EMSI-ChatBot is a document-grounded assistant for the EMSI brochure. It combines a Flutter Web/Android client with a FastAPI backend, Qdrant retrieval, BGE-M3 text embeddings, optional CLIP image search, and Groq Cloud generation.
+EMSI-ChatBot is a document-grounded classical and agentic multimodal assistant for the EMSI brochure. It combines Flutter Web/Android, FastAPI, Qdrant, BGE-M3, CLIP, Groq, LangChain tools, LangGraph orchestration and Supabase authentication and history.
 
-The application is designed to answer from retrieved brochure passages, return document/page references, and keep short conversational context on the client. It does not automatically create or re-index Qdrant collections when the backend starts.
+The application answers from retrieved brochure evidence, returns document/page references and uses bounded owner-scoped conversational context for authenticated requests. It does not automatically create or re-index Qdrant collections when the backend starts.
 
 ## Features
 
@@ -13,16 +13,21 @@ The application is designed to answer from retrieved brochure passages, return d
 - Memory-conscious CPU model workers, RAM checks, serialized heavy work, and a safe fallback path.
 - Anonymous V1 keeps five exchanges in Flutter; authenticated V2 stores conversations and messages in Supabase PostgreSQL.
 - Flutter Material 3 interface for Web and Android.
+- Bounded agentic retrieval with corrective tool calls, MCP, owner-scoped conversation context and simulated human approval.
+- Live camera/gallery, French speech recognition and synthesis, personalized V6.6 portrait avatar, campus GPS/maps, BLE and read-only NFC with platform-dependent capability detection.
 
 ## Technology
 
 | Area | Technology |
 |---|---|
-| Client | Flutter, Dart, `http`, `url_launcher`, `supabase_flutter` |
+| Client | Flutter, Dart, Material 3, Supabase Flutter, camera, image_picker, speech_to_text, flutter_tts, geolocator, flutter_map, flutter_blue_plus, nfc_manager, Web JS interop |
 | API | FastAPI, Uvicorn, Pydantic |
 | Text retrieval | BGE-M3, Sentence Transformers, Qdrant |
 | Image retrieval | CLIP through Transformers, Qdrant |
 | Answer generation | Groq Cloud over HTTPS (`GROQ_MODEL` configuration) |
+| Agent orchestration | LangChain Core, LangGraph, bounded ReAct, embedded MCP client/server |
+| Identity and persistence | Supabase Auth (PKCE/JWT), PostgreSQL RLS, private Storage |
+| Observability | Structured correlation IDs, timing, errors and rate limits, optional LangSmith/MLflow integrations disabled by default |
 | Local services | Docker Compose, Qdrant |
 
 ## Architecture
@@ -38,6 +43,9 @@ Flutter Web / Android
 FastAPI
   |-- Supabase JWKS signature and claim verification for protected account routes
   |-- Server-side persistence adapter for authenticated conversations
+  |-- Classical RAG or default-off agentic LangGraph workflow
+  |     `-> Groq tool selection -> allowlisted LangChain/MCP tools -> evidence validation
+  |-- Owner/action-bound simulated human approval service
   |-- Supabase PostgreSQL conversation/message tables with client RLS
   |-- BGE-M3 (CPU) -> retrieval/ranking -> Qdrant: emsi_text
   |       `-> selected passages + question/context -> Groq Cloud (optional)
@@ -58,6 +66,18 @@ Docker Compose can run Qdrant, FastAPI and Flutter Web together. Qdrant data is 
 
 The backend expects already-provisioned Qdrant collections named `emsi_text` and `emsi_images`. Startup checks for them and does not index data.
 
+## Agentic RAG workflow
+
+Authenticated chat and vision requests select `classical` or `agentic` on existing API contracts. The server flag `EMSI_AGENTIC_ENABLED` defaults to false. When enabled, LangGraph carries query, bounded owner-scoped history, tool observations, citations, errors and execution limits. Groq selects among `search_documents`, `search_images` and `analyze_image` through existing LangChain wrappers and the embedded read-only MCP transport. Evidence validation can trigger reformulation or complementary retrieval within time, iteration and tool budgets. Duplicate or invalid actions are rejected. Insufficient evidence yields clarification or grounded refusal. BGE-M3 and CLIP remain sequential.
+
+The separate approval lifecycle binds a proposed simulated action to the authenticated owner and conversation, enforces expiry and one-use decisions, and fails safely after process restart. No real sensitive action or external side effect is exposed. Structured tool observations are visible in Flutter without exposing private reasoning.
+
+## Mobile capabilities and personalized avatar
+
+The responsive interface includes light/dark themes, history, classical/agentic chat, citations, approval controls, private camera/gallery attachments, French STT/TTS and continuous voice interactions. The personalized V6.6 avatar uses eight original PNG portraits, calibrated approximate depth, native textured meshes, landmark registration, coherent expression blends, depth lighting and bounded body motion. French spelling-derived mouth targets follow available playback/word boundaries. This is simulated 2.5D relief with no reconstructed 3D geometry or exact phoneme timing. Reduced motion, fullscreen, interruption and lifecycle cleanup are supported.
+
+Campus maps use OpenStreetMap attribution, 18 verified EMSI coordinates, user-initiated GPS, distance sorting and external directions. Android BLE discovery shows actual RSSI; compatible secure browsers offer a device chooser and separate opt-in GATT connection. NFC is read-only and supported on compatible Android hardware/browsers. No automatic URL opening, hardware uploads or location persistence. Hardware support depends on device, permissions, secure context and browser capabilities.
+
 ## Multimodal image search
 
 Image search is optional and disabled by default (`include_images=false`). Enabling it allows CLIP to retrieve indexed brochure images from `emsi_images`; FastAPI serves local image assets under `/images`. The returned image metadata is taken from indexed records. A missing asset or insufficient memory can result in no images; the client should not infer that an image exists when the API returns an empty list.
@@ -72,6 +92,8 @@ Anonymous V1 keeps up to ten messages (five exchanges) in Flutter and sends them
 - Unverified citation markers are removed or not returned as sources.
 - Campus-specific course claims require explicit documentary evidence linking the campus and offering; separate mentions are not sufficient.
 - The assistant should state when the retrieved brochure passages do not answer the question.
+- Portraits require a verified image-specific caption and corroborating same-page evidence. User history, uploaded images and tool output are untrusted context; visible branding alone cannot establish institutional affiliation.
+- Agent tools are allowlisted and bounded. Approvals are owner/conversation/action-bound, expire, reject replay and are process-local. Telemetry excludes secrets, raw conversations and private reasoning.
 - These checks reduce citation and grounding errors but cannot guarantee that every generated sentence is correct. Check cited PDF pages during a formal demonstration, especially where the source PDF has complex columns or layout.
 
 ## Windows installation
@@ -206,7 +228,7 @@ flutter run -d chrome --dart-define=API_BASE_URL=http://127.0.0.1:8000 `
   --dart-define=SUPABASE_PUBLISHABLE_KEY=<publishable-client-key>
 ```
 
-For a standard Android emulator, replace the API URL with `http://10.0.2.2:8000` and pass the same two Supabase client defines. For a physical device, use the PC's private-LAN address and allow access only on a trusted private network. The backend launcher binds to `0.0.0.0:8000` for local-device access; do not expose the API or Qdrant to the public Internet. Never pass `SUPABASE_SERVICE_ROLE_KEY` to Flutter.
+For a standard Android emulator debug build, replace the API URL with `http://10.0.2.2:8000` and pass the same two Supabase client defines. For a physical device, use USB debugging and `adb reverse tcp:8000 tcp:8000` with the debug API URL `http://127.0.0.1:8000`. An Android release build requires an explicit HTTPS API URL and approved release signing. Keep the API and Qdrant privately bound, and never pass `SUPABASE_SERVICE_ROLE_KEY` to Flutter. See [Android release readiness](docs/ANDROID_RELEASE.md) for exact commands and pending hardware checks.
 
 ## API
 
@@ -237,9 +259,11 @@ Response contract:
 
 `question` is required and limited to 1–1000 characters. `use_llm` and `include_images` default to `false` at the API. `history` contains `user`/`assistant` messages and is limited to ten messages, with each message limited to 1200 characters.
 
-Other implemented routes include `GET /`, `GET /health`, `GET /api/cache/stats`, `GET /api/images`, `POST /api/chat/test`, authenticated `GET /api/users/me`, authenticated `POST /api/conversations/{conversation_id}/chat`, and authenticated multipart `POST /api/conversations/{conversation_id}/vision`. The persistent chat and vision routes require the Mission 20 database migration; uploads also require the Mission 21 private Storage migration and server-only key. Conversation listing/CRUD is performed by Flutter through Supabase PostgREST under RLS. See FastAPI's `/docs` for the live API schema. `/api/chat/test` checks the request/response path without running the full RAG.
+Other implemented routes include `GET /`, `GET /health`, `GET /api/cache/stats`, `GET /api/images`, `POST /api/chat/test`, authenticated `GET /api/users/me`, authenticated `POST /api/conversations/{conversation_id}/chat`, and authenticated multipart `POST /api/conversations/{conversation_id}/vision`. Authenticated agentic approval proposal and decision routes are `POST /api/conversations/{conversation_id}/approvals` and `POST /api/conversations/{conversation_id}/approvals/{approval_id}/decision`. The persistent chat and vision routes require the Mission 20 database migration; uploads also require the Mission 21 private Storage migration and server-only key. Conversation listing/CRUD is performed by Flutter through Supabase PostgREST under RLS. See FastAPI's `/docs` for the live API schema. `/api/chat/test` checks the request/response path without running the full RAG.
 
 ## Tests
+
+Latest user-reported validation (21 December 2026): **261 backend tests passed, one skipped; 117 Flutter tests passed; Flutter analysis clean; Docker Web build successful.** These results were supplied by the user and were not rerun during documentation finalization. APK generation, physical-device hardware, two-user live isolation and avatar profiling are deferred.
 
 The backend tests use mocks for Groq, retrieval, citations, memory policies, and image search. They are intended to run without loading BGE-M3 or CLIP:
 
@@ -270,6 +294,12 @@ flutter test
 - Uploaded images are stored privately in Supabase Storage and sent to the configured Groq Vision provider for analysis. Review provider/data handling requirements before using personal or confidential images.
 - The local project volume and model cache have no automatic backup/restore policy. Keep a verified Qdrant snapshot and do not use `docker compose down -v` as routine cleanup.
 
+## Evaluation and release limitations
+
+The recorded bounded Mission 40 benchmark compared classical and agentic retrieval on verified brochure labels. Cold correctness was 5/5 for both; Recall@5 and nDCG@5 were 0.667, MRR@10 0.700. Both refused two unsupported cases and achieved 7/7 relevant returned images. A warm agentic repeat encountered Groq 429. These limited historical results are documented with latency and methodology in [EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md); they do not establish a general speed advantage.
+
+Remaining release gates include a signed Android APK, approved HTTPS endpoint, physical hardware, live account/storage isolation, broader held-out retrieval evaluation, avatar visual/profile checks and production security review.
+
 ## Future work
 
 - Pin and regularly review dependency and container versions.
@@ -280,6 +310,10 @@ flutter test
 ## Project documentation
 
 - [Windows installation guide](docs/INSTALLATION_WINDOWS.md)
-- [Soutenance and demonstration guide](docs/SOUTENANCE.md)
+- [Defense and demonstration guide](docs/DEFENSE_GUIDE.md)
+- [Android release and USB connectivity](docs/ANDROID_RELEASE.md)
+- [Agentic roadmap](docs/AGENTIC_ROADMAP.md)
+- [Evaluation report](docs/EVALUATION_REPORT.md)
+- [Authenticated live checklist](docs/AUTHENTICATED_RELEASE_CHECKLIST.md)
 - [Corpus and local data notes](data/README.md)
 - [Screenshot checklist](docs/screenshots/README.md)

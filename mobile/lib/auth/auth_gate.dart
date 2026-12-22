@@ -46,6 +46,7 @@ class AuthGate extends StatelessWidget {
       if (user == null) return LoginScreen(authService: authService);
 
       return ChatScreen(
+        key: ValueKey(user.id),
         themeMode: themeMode,
         onThemeModeChanged: onThemeModeChanged,
         profileEmail: user.email,

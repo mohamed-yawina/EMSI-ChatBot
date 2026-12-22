@@ -7,7 +7,7 @@ import time
 _WORKER_IMPORT_STARTED = time.perf_counter()
 
 import torch
-from qdrant_client import QdrantClient
+from qdrant_client import QdrantClient, models
 from transformers import CLIPModel, CLIPProcessor
 from app.rag.image_utils import build_image_result
 
@@ -52,6 +52,7 @@ NEGATIVE_PROMPTS = {
     ),
     "laboratory": (
         "a graduation ceremony with people wearing caps and gowns",
+        "a posed group of graduates in academic robes at a diploma ceremony",
         "the exterior of a university campus building",
         "a decorative infographic, logo, or abstract brochure graphic",
     ),
@@ -189,16 +190,24 @@ def search_images(question, limit=3, mode="generic"):
 
     candidate_limit = (
         MAX_CONTRAST_CANDIDATES
-        if mode == "brochure"
+        if mode in {"brochure", "person"}
         else min(60, max(limit * 8, 20))
     )
+
+    person_filter = models.Filter(
+        must=[models.FieldCondition(
+            key="caption_verified",
+            match=models.MatchValue(value=True),
+        )]
+    ) if mode == "person" else None
 
     positive_query_started = time.perf_counter()
     results = client.query_points(
         collection_name=IMAGE_COLLECTION,
         query=query_vectors[0],
         limit=candidate_limit,
-        with_payload=True
+        with_payload=True,
+        query_filter=person_filter,
     ).points
     _perf("qdrant_positive_query", positive_query_started, candidates=len(results))
 
@@ -242,15 +251,6 @@ def search_images(question, limit=3, mode="generic"):
                 "decision": "rejected_asset_quality_or_metadata",
             })
             continue
-        page_key = str(image.get("page"))
-        if page_key in used_pages:
-            diagnostics.append({
-                "id": str(result.id), "page": page_key,
-                "score": round(float(result.score), 4),
-                "decision": "rejected_duplicate_page",
-            })
-            continue
-
         image_id = str(result.id)
         if negative_prompts:
             scores = negative_scores.get(image_id)
@@ -269,23 +269,27 @@ def search_images(question, limit=3, mode="generic"):
                 "decision": "passed_to_page_evidence_filter",
             })
 
-        image_url = image["url"]
-        if image_url in used_urls:
-            continue
-
-        used_urls.add(image_url)
-        used_pages.add(page_key)
-
         images.append(image)
 
-        # Keep image galleries diverse and avoid showing several crops from a
-        # single brochure page as if they were separate subjects.
-        if len(used_pages) >= limit:
+    if negative_prompts:
+        # Favor images whose requested concept wins clearly over confounders.
+        images.sort(key=lambda image: image["score"] + image["visual_margin"], reverse=True)
+
+    selected = []
+    for image in images:
+        page_key = (str(image.get("source", "")).casefold(), str(image.get("page")))
+        image_url = image["url"]
+        if image_url in used_urls or (mode != "person" and page_key in used_pages):
+            continue
+        used_urls.add(image_url)
+        used_pages.add(page_key)
+        selected.append(image)
+        if len(selected) >= limit:
             break
 
     _perf("candidate_filtering", filtering_started,
-          candidates=len(results), retained=len(images), decisions=len(diagnostics))
-    return images
+          candidates=len(results), retained=len(selected), decisions=len(diagnostics))
+    return selected
 
 
 # =====================================================
@@ -319,10 +323,10 @@ def main():
                     )
                 print(json.dumps({"images": images}, ensure_ascii=False), flush=True)
             except Exception as exc:
-                print(f"Erreur CLIP : {exc}", file=sys.stderr, flush=True)
+                print("Erreur CLIP", file=sys.stderr, flush=True)
                 print(json.dumps({"error": "clip_search_failed"}), flush=True)
     except Exception as exc:
-        print(f"Erreur CLIP worker : {exc}", file=sys.stderr, flush=True)
+        print("Erreur CLIP worker", file=sys.stderr, flush=True)
         sys.exit(1)
 
 

@@ -189,14 +189,16 @@ def keyword_score(
 
     for word in query_words:
 
-        if word in content_words:
+        if word in content_words or (
+            word.endswith("s") and word[:-1] in content_words
+        ) or word + "s" in content_words:
             matched += 1
             continue
 
         for synonyms in SYNONYMS.values():
             if word in synonyms:
                 if synonyms.intersection(content_words):
-                    matched += 1
+                    matched += 0.75
                 break
 
     return matched / len(query_words)
@@ -648,8 +650,7 @@ def search_documents(
                  "semantic_score": item["semantic_score"],
                  "lexical_score": item["lexical_score"],
                  "catalog_bonus": item["catalog_bonus"],
-                 "retrieval_origin": item["retrieval_origin"],
-                 "excerpt": item["content"][:180]}
+                 "retrieval_origin": item["retrieval_origin"]}
                 for rank, item in enumerate(documents, start=1)
             ],
             [

@@ -3,12 +3,21 @@ import 'package:flutter/services.dart';
 
 import '../models/chat_models.dart';
 import 'markdown_content.dart';
+import 'emsi_brand.dart';
 
 class ChatMessageBubble extends StatelessWidget {
-  const ChatMessageBubble({super.key, required this.message, this.onRetry});
+  const ChatMessageBubble({
+    super.key,
+    required this.message,
+    this.onRetry,
+    this.onRead,
+    this.speaking = false,
+  });
 
   final ChatMessage message;
   final VoidCallback? onRetry;
+  final VoidCallback? onRead;
+  final bool speaking;
 
   @override
   Widget build(BuildContext context) {
@@ -19,7 +28,7 @@ class ChatMessageBubble extends StatelessWidget {
     final background = isUser
         ? colors.primaryContainer
         : (isError ? colors.errorContainer : colors.surface);
-    final foreground = isError ? colors.onErrorContainer : colors.onSurface;
+    final foreground = isError ? colors.onErrorContainer : isUser ? colors.onPrimaryContainer : colors.onSurface;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -30,7 +39,7 @@ class ChatMessageBubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!isUser) ...[
-            CircleAvatar(
+            if (!isError) const EmsiBrandMark(size: 34) else CircleAvatar(
               radius: 17,
               backgroundColor: isError ? colors.error : colors.primary,
               child: Icon(
@@ -79,6 +88,40 @@ class ChatMessageBubble extends StatelessWidget {
                           ),
                         ),
                       MarkdownContent(data: message.text, color: foreground),
+                      if (message.agent case final agent?) ...[
+                        const SizedBox(height: 10),
+                        if (agent.rateLimited)
+                          Text(
+                            'Limite Groq atteinte — réponse partielle possible.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.error,
+                            ),
+                          ),
+                        if (agent.activities.isNotEmpty)
+                          Material(
+                            type: MaterialType.transparency,
+                            child: ExpansionTile(
+                              tilePadding: EdgeInsets.zero,
+                              title: Text(
+                                'Activité des outils (${agent.activities.length})',
+                              ),
+                              subtitle: Text(
+                                '${agent.iterations} itération(s)',
+                              ),
+                              children: [
+                                for (final activity in agent.activities)
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(activity.label),
+                                    subtitle: Text(
+                                      '${activity.outcome} · ${activity.documents} document(s), ${activity.images} image(s)',
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
                       if (message.images.isNotEmpty) ...[
                         const SizedBox(height: 14),
                         ImageGallery(images: message.images),
@@ -110,6 +153,18 @@ class ChatMessageBubble extends StatelessWidget {
                                 size: 16,
                               ),
                             ),
+                            if (onRead != null)
+                              IconButton(
+                                tooltip: speaking
+                                    ? 'Arrêter la lecture'
+                                    : 'Lire la réponse',
+                                onPressed: onRead,
+                                icon: Icon(
+                                  speaking
+                                      ? Icons.stop_circle_outlined
+                                      : Icons.volume_up_outlined,
+                                ),
+                              ),
                             if (isError && onRetry != null) ...[
                               TextButton.icon(
                                 onPressed: onRetry,
@@ -197,25 +252,27 @@ class SourceReferences extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: theme.colorScheme.outlineVariant),
               ),
-              child: Row(
+              child: LayoutBuilder(builder: (context, constraints) => Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
+                  if (constraints.maxWidth >= 64) ...[
+                    Icon(
                     Icons.description_outlined,
                     size: 15,
                     color: theme.colorScheme.primary,
-                  ),
-                  const SizedBox(width: 6),
-                  ConstrainedBox(
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Flexible(child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 250),
                     child: Text(
                       '${source.name} · page ${source.page}',
-                      overflow: TextOverflow.ellipsis,
+                      softWrap: true,
                       style: theme.textTheme.labelSmall,
                     ),
-                  ),
+                  )),
                 ],
-              ),
+              )),
             ),
         ],
       ),

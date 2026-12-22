@@ -9,9 +9,10 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 import time
 from dotenv import load_dotenv
+from app.services.observability import observe
 from app.api.auth import router as auth_router
 from app.api.conversations import router as conversations_router
 
@@ -124,6 +125,7 @@ class ChatResponse(BaseModel):
     answer: str
     sources: list[dict]
     images: list[dict]
+    _image_search_failed: bool = PrivateAttr(default=False)
 
 
 # =====================================================
@@ -156,6 +158,7 @@ def _compute_rag_answer(
     history: tuple[dict[str, str], ...] = (),
     *,
     return_evidence: bool = False,
+    return_source_evidence: bool = False,
 ):
     from app.services.unavailable_answer import (
         has_explicit_admission_criteria,
@@ -173,16 +176,16 @@ def _compute_rag_answer(
 
     from app.rag.ranking_policy import (
         is_exhaustive_program_question,
-        is_program_duration_question,
     )
     from app.rag.conversation import requested_campus_offerings
+    from app.rag.program_evidence import program_detail_kind
     campus_offering_target = requested_campus_offerings(question, history)
     exhaustive_program_list = (
         is_exhaustive_program_question(question)
         and not campus_offering_target
     )
     program_duration_query = (
-        is_program_duration_question(question)
+        program_detail_kind(question, history) is not None
         and not campus_offering_target
     )
     preserve_program_catalog = exhaustive_program_list or program_duration_query
@@ -218,7 +221,7 @@ def _compute_rag_answer(
         limit=selected_limit,
         preserve_catalog_evidence=preserve_program_catalog,
     )
-    if exhaustive_program_list:
+    if preserve_program_catalog:
         selected_documents.sort(
             key=lambda document: not document.get("catalog_evidence", False)
         )
@@ -227,8 +230,7 @@ def _compute_rag_answer(
             [
                 {"id": document.get("id"), "page": document.get("page"),
                  "chunk_index": document.get("chunk_index"),
-                 "score": document.get("score"),
-                 "excerpt": str(document.get("content", ""))[:240]}
+                 "score": document.get("score")}
                 for document in selected_documents
             ],
         )
@@ -313,7 +315,9 @@ def _compute_rag_answer(
             selected_documents,
             history=history,
         )
-        _, references = build_context_with_references(selected_documents)
+        _, references = build_context_with_references(
+            selected_documents, max_documents=8 if preserve_program_catalog else 4,
+            max_chars_per_document=1200 if preserve_program_catalog else 700)
         source_documents = get_cited_documents(answer, references)
 
         llm_duration = (
@@ -360,6 +364,8 @@ def _compute_rag_answer(
         total_duration
     )
 
+    if return_source_evidence:
+        return answer, sources, source_documents
     if return_evidence:
         return answer, sources, selected_documents
     return answer, sources
@@ -400,6 +406,7 @@ def get_cached_images(question: str, mode: str = "generic"):
     "/api/chat",
     response_model=ChatResponse
 )
+@observe("classical_chat")
 def chat(request: ChatRequest):
     question = " ".join(
         request.question.split()
@@ -468,22 +475,50 @@ def chat(request: ChatRequest):
 
         # 2. Recherche visuelle CLIP.
         images = []
+        image_search_failed = False
 
         if request.include_images and image_intent.requested:
             candidates = []
-            image_search_failed = False
             try:
                 # The CLIP launcher confirms BGE-M3 release and safe RAM first.
-                candidates = (
-                    []
-                    if image_intent.person_target and not selected_documents
-                    else get_cached_images(image_intent.query, image_intent.mode)
-                )
+                candidates = get_cached_images(image_intent.query, image_intent.mode)
                 if image_intent.person_target:
+                    # A verified caption can retrieve an image even if the
+                    # text retriever ranked other pages. Add only extractive
+                    # text from that exact source/page; the identity guard
+                    # still requires the caption and role/name to agree.
+                    from app.rag.image_evidence import page_context
+
+                    person_documents = list(selected_documents)
+                    known_pages = {
+                        (str(doc.get("source", "")).casefold(), str(doc.get("page", "")))
+                        for doc in person_documents
+                    }
+                    for candidate in candidates:
+                        if candidate.get("caption_verified") is not True:
+                            continue
+                        page_key = (
+                            str(candidate.get("source", "")).casefold(),
+                            str(candidate.get("page", "")),
+                        )
+                        if page_key in known_pages:
+                            continue
+                        excerpt = page_context(
+                            str(candidate.get("source", "")),
+                            candidate.get("page"),
+                            image_intent.person_target,
+                        )
+                        if excerpt:
+                            person_documents.append({
+                                "source": candidate.get("source"),
+                                "page": candidate.get("page"),
+                                "content": excerpt,
+                            })
+                            known_pages.add(page_key)
                     images = [
                         image for image in candidates
                         if image_matches_person_evidence(
-                            image, selected_documents, image_intent.person_target
+                            image, person_documents, image_intent.person_target
                         )
                     ][:3]
                     if not images:
@@ -511,8 +546,7 @@ def chat(request: ChatRequest):
                             continue
                         image = dict(candidate)
                         relevant_images.append(image)
-                    # The CLIP worker sorts by score and keeps one candidate
-                    # per page; retain that order and cap the UI gallery.
+                    # Retain contrast-aware ranking and cap the grounded gallery.
                     images = select_diverse_images(relevant_images, limit=3)
                     logger.info("CLIP décisions candidats : mode=%s, décisions=%s",
                                 image_intent.mode, candidate_diagnostics)
@@ -533,9 +567,9 @@ def chat(request: ChatRequest):
                 # empêcher la réponse textuelle.
                 from app.rag.isolated_clip import ClipSearchDeferred
                 if isinstance(exc, ClipSearchDeferred):
-                    logger.warning("Recherche CLIP différée : %s", exc)
+                    logger.warning("Recherche CLIP différée")
                 else:
-                    logger.exception("Recherche CLIP indisponible")
+                    logger.warning("Recherche CLIP indisponible")
                 # Preserve the previous text fallback if image search cannot
                 # run, while keeping successful image-only requests lean.
                 if image_search_requested and not person_evidence_required:
@@ -575,18 +609,20 @@ def chat(request: ChatRequest):
                 answer = _answer_for_images(image_intent.mode, images)
 
         # 3. Réponse multimodale.
-        return ChatResponse(
+        response = ChatResponse(
             answer=answer,
             sources=sources,
             images=images
         )
+        response._image_search_failed = image_search_failed
+        return response
 
     except Exception as exc:
         from app.services.groq_service import GroqAPIError
         if isinstance(exc, GroqAPIError):
-            logger.warning("Échec du fournisseur Groq : %s", exc)
+            logger.warning("Échec du fournisseur Groq : HTTP %s", exc.status_code)
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-        logger.exception(
+        logger.warning(
             "Erreur pendant le traitement RAG"
         )
 

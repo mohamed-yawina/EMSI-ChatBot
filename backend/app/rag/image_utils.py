@@ -83,4 +83,7 @@ def build_image_result(payload, score, result_id, project_root=PROJECT_ROOT, pro
     if payload.get("caption_verified") is True and isinstance(caption, str) and caption.strip():
         image["caption"] = caption.strip()[:500]
         image["caption_verified"] = True
+        provenance = payload.get("caption_provenance")
+        if isinstance(provenance, dict):
+            image["caption_provenance"] = provenance
     return image

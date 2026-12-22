@@ -1,5 +1,9 @@
 # Installation et lancement sous Windows
 
+État de validation communiqué le 21 décembre 2026 : 261 tests backend réussis, un ignoré, 117 tests Flutter réussis, analyse sans erreur et build Docker Web réussi. La génération APK et les essais physiques restent différés. Voir [guide Android](ANDROID_RELEASE.md), [guide de soutenance](DEFENSE_GUIDE.md) et [roadmap agentique](AGENTIC_ROADMAP.md).
+
+Pour la démonstration Docker, depuis la racine, utiliser `docker compose up -d` si les images existantes conviennent, puis `docker compose ps` et `Invoke-RestMethod http://127.0.0.1:8000/health`. Les collections Qdrant existantes sont requises. Ne jamais supprimer les volumes. Le mode agentique est désactivé par défaut (`EMSI_AGENTIC_ENABLED=false`) et peut être activé uniquement pour une démonstration authentifiée supervisée, avec recréation du backend via `docker compose up -d --no-build --no-deps backend`.
+
 Ce guide démarre Qdrant dans Docker, l’API FastAPI dans le venv Python du projet et le client Flutter séparément. Il ne réindexe pas les collections.
 
 ## Prérequis
@@ -99,15 +103,9 @@ flutter run -d <deviceId> `
 
 `10.0.2.2` est l’adresse de l’hôte depuis l’émulateur Android Studio standard.
 
-### Téléphone Android sur le réseau local
+### Téléphone Android par USB (validation différée)
 
-Trouver l’IPv4 du PC avec `ipconfig`, puis lancer :
-
-```powershell
-flutter run -d <deviceId> --dart-define=API_BASE_URL=http://<IP-LAN-DU-PC>:8000
-```
-
-Uvicorn écoute sur `0.0.0.0` pour ce cas. Autorisez le port uniquement sur un profil de pare-feu privé et réseau de confiance. Ne publiez pas l’API ni Qdrant sur Internet. Les builds Android doivent autoriser le trafic HTTP clair vers l’API locale ; cette configuration dépend de la cible et du mode de build.
+Utiliser `adb reverse tcp:8000 tcp:8000` et `API_BASE_URL=http://127.0.0.1:8000` en debug, avec les deux mêmes paramètres Supabase. Conserver les ports backend/Qdrant privés. La version release exige HTTPS et une signature approuvée. Les commandes APK, la configuration et les contrôles matériels sont dans [ANDROID_RELEASE.md](ANDROID_RELEASE.md).
 
 ## Validation légère
 

@@ -2,6 +2,7 @@ import json
 import queue
 import sys
 import types
+import unicodedata
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -14,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import main
 from app.rag import isolated_clip, isolated_retriever
 from app.rag import clip_worker
+from app.rag import image_evidence
 from app.rag.image_utils import build_image_result, build_image_url
 from app.rag.image_intent import ImageIntent, image_matches_person_evidence, resolve_image_intent
 from app.rag.image_evidence import (
@@ -22,6 +24,7 @@ from app.rag.image_evidence import (
     page_context,
     select_diverse_images,
 )
+from app.rag.ranking_policy import repair_common_mojibake
 
 
 def _write_test_image(path):
@@ -86,11 +89,13 @@ def test_image_path_and_metadata_are_validated(tmp_path):
     assert "caption" not in unverified_caption
     verified_caption = build_image_result(
         {"path": relative_path, "source": "Brochure-EMSI.pdf", "page": 7,
-         "caption": "Campus EMSI de Rabat", "caption_verified": True},
+         "caption": "Campus EMSI de Rabat", "caption_verified": True,
+         "caption_provenance": {"method": "manual_pdf_layout_review", "page": 7}},
         0.9, "verified-caption", root, processed,
     )
     assert verified_caption["caption"] == "Campus EMSI de Rabat"
     assert verified_caption["caption_verified"] is True
+    assert verified_caption["caption_provenance"]["method"] == "manual_pdf_layout_review"
 
 
 def test_image_collection_metadata_references_existing_assets():
@@ -433,6 +438,107 @@ def test_image_search_requires_explicit_image_intent_and_resolves_sa_photo():
     assert person.person_target == "fatima"
 
 
+@pytest.mark.parametrize("question", [
+    "Donne-moi la photo du directeur général de l'EMSI.",
+    "donne moi la photo du directeur generale de L'EMSI",
+    "Montre-moi une photo du DG de l'EMSI.",
+    "Je veux voir le portrait du directeur général.",
+    "Show me a photo of the general director of EMSI.",
+])
+def test_director_general_request_variants_resolve_to_same_person_role(question):
+    intent = resolve_image_intent(question)
+    assert intent.requested is True
+    assert intent.mode == "person"
+    assert intent.person_target == "directeur general"
+
+
+def test_director_request_does_not_imply_director_general():
+    intent = resolve_image_intent("Affiche la photo du directeur de l'EMSI")
+    assert intent.mode == "person"
+    assert intent.person_target == "directeur"
+
+    deputy = resolve_image_intent("Affiche le portrait du directeur adjoint de l'EMSI")
+    assert deputy.mode == "person"
+    assert deputy.person_target == "directeur adjoint"
+
+
+@pytest.mark.parametrize("phrase", [
+    "directeur général", "directeur general", "directeur generale",
+    "directeur générale", "DG", "general director",
+])
+def test_director_general_role_spellings_are_canonicalized(phrase):
+    intent = resolve_image_intent(f"Montre-moi la photo du {phrase} de l'EMSI")
+    assert intent.person_target == "directeur general"
+
+
+def test_text_request_and_laboratory_image_intent_remain_distinct():
+    assert resolve_image_intent("Qui dirige l'EMSI ?").requested is False
+    laboratory = resolve_image_intent("Montre-moi une image d'un laboratoire EMSI")
+    assert laboratory.requested is True
+    assert laboratory.mode == "laboratory"
+    assert laboratory.person_target is None
+
+
+@pytest.mark.parametrize("question", [
+    "Montre-moi une photo des laboratoires.",
+    "Montre les labos EMSI",
+    "Photo du laboratoire de recherche",
+    "Photo de la salle informatique",
+])
+def test_laboratory_variants_use_specific_contrast(question):
+    intent = resolve_image_intent(question)
+    assert intent.requested and intent.mode == "laboratory"
+    assert intent.person_target is None
+
+
+def test_laboratory_gallery_rejects_ambiguous_high_similarity(monkeypatch):
+    candidates = [
+        {"id": str(i), "source": "brochure.pdf", "page": i,
+         "url": f"/images/{i}.jpg", "score": score, "visual_margin": margin}
+        for i, score, margin in [(1, 0.34, 0.005), (2, 0.30, 0.06), (3, 0.28, 0.04)]
+    ]
+    monkeypatch.setattr(main, "get_cached_images", Mock(return_value=candidates))
+    monkeypatch.setattr(image_evidence, "page_context", lambda *args: "Nos laboratoires modernes.")
+    response = TestClient(main.app).post("/api/chat", json={
+        "question": "Montre-moi une photo des laboratoires.",
+        "include_images": True, "use_llm": False,
+    })
+    assert response.status_code == 200
+    assert [image["page"] for image in response.json()["images"]] == [2, 3]
+
+
+def test_clip_reranks_before_page_deduplication(monkeypatch):
+    client = Mock()
+    positives = [Mock(id="ambiguous", score=0.34, payload={}),
+                 Mock(id="clear", score=0.30, payload={})]
+    negatives = [Mock(id="ambiguous", score=0.335), Mock(id="clear", score=0.24)]
+    client.query_points.side_effect = [Mock(points=positives)] + [
+        Mock(points=negatives) for _ in clip_worker.NEGATIVE_PROMPTS["laboratory"]
+    ]
+    monkeypatch.setattr(clip_worker, "_QDRANT_CLIENT", client)
+    monkeypatch.setattr(clip_worker, "encode_questions", lambda prompts, device: [[1.0]] * len(prompts))
+    monkeypatch.setattr(clip_worker, "build_image_result", lambda payload, score, result_id: {
+        "id": result_id, "source": "brochure.pdf", "page": 1,
+        "url": f"/images/{result_id}.jpg", "score": score,
+    })
+    images = clip_worker.search_images("photo laboratoire", limit=1, mode="laboratory")
+    assert [image["id"] for image in images] == ["clear"]
+
+
+def test_generic_image_requires_a_documentary_word_match(monkeypatch):
+    monkeypatch.setattr(image_evidence, "page_context", lambda *args: "Une formation en transport.")
+    intent = ImageIntent(True, "photo port", mode="generic")
+    candidate = {"source": "brochure.pdf", "page": 1, "score": 0.35, "visual_margin": 0.08}
+    assert image_candidate_decision(candidate, intent, [])[2] == "page_context_not_topical"
+
+
+def test_portrait_with_lab_role_still_requires_person_identity():
+    intent = resolve_image_intent("Montre-moi le portrait du directeur du laboratoire")
+    assert intent.mode == "person"
+    assert intent.person_target == "directeur"
+    assert not image_matches_person_evidence({"caption_verified": False}, [], intent.person_target)
+
+
 def test_image_page_context_and_clip_floor_are_used_without_text_retrieval_match(monkeypatch):
     monkeypatch.setenv("EMSI_CLIP_MIN_SCORE", "0.20")
     context = page_context("Brochure-EMSI.pdf", 6, "campus EMSI")
@@ -595,6 +701,245 @@ def test_person_image_requires_same_page_text_and_identifying_caption():
     assert not image_matches_person_evidence(
         {**image, "caption_verified": False}, [document], "directeur general"
     )
+
+
+def test_person_caption_name_requires_nearby_documented_role_not_page_cooccurrence():
+    image = {
+        "source": "Brochure-EMSI.pdf", "page": 5,
+        "caption": "Mohammed El Rhabi", "caption_verified": True,
+    }
+    near_document = {
+        "source": "Brochure-EMSI.pdf", "page": 5,
+        "content": "Le mot de Mohammed El Rhabi, Directeur Général de l'EMSI.",
+    }
+    far_document = {
+        **near_document,
+        "content": (
+            "Mohammed El Rhabi est cité dans cette page. "
+            + ("Texte sans lien. " * 30)
+            + "Le Directeur Général intervient dans une autre rubrique."
+        ),
+    }
+
+    assert image_matches_person_evidence(image, [near_document], "directeur general")
+    assert not image_matches_person_evidence(image, [far_document], "directeur general")
+
+
+def test_person_filter_rejects_absent_person_uncaptioned_and_conflicting_role():
+    document = {
+        "source": "Brochure-EMSI.pdf", "page": 5,
+        "content": "Le mot de Mohammed El Rhabi, Directeur Général de l'EMSI.",
+    }
+    base = {"source": "Brochure-EMSI.pdf", "page": 5, "caption_verified": True}
+    assert not image_matches_person_evidence(
+        {**base, "caption": "Portrait de personne absente"},
+        [document], "directeur general",
+    )
+    assert not image_matches_person_evidence(
+        {"source": base["source"], "page": base["page"]},
+        [document], "directeur general",
+    )
+    assert not image_matches_person_evidence(
+        {**base, "caption": "Mohammed El Rhabi, Directeur R&D"},
+        [document], "directeur general",
+    )
+
+
+def test_multiple_portraits_on_page_require_each_image_own_verified_caption():
+    document = {
+        "source": "Brochure-EMSI.pdf", "page": 5,
+        "content": "Mohammed El Rhabi, Directeur Général de l'EMSI.",
+    }
+    identified = {
+        "source": "Brochure-EMSI.pdf", "page": 5,
+        "caption": "Mohammed El Rhabi", "caption_verified": True,
+    }
+    unidentified = {
+        "source": "Brochure-EMSI.pdf", "page": 5,
+        "caption": "Portrait d'un homme", "caption_verified": True,
+    }
+    assert image_matches_person_evidence(identified, [document], "directeur general")
+    assert not image_matches_person_evidence(unidentified, [document], "directeur general")
+
+
+def test_brochure_page_five_portrait_has_visually_verified_caption_provenance():
+    project_root = Path(__file__).resolve().parents[2]
+    metadata = json.loads(
+        (project_root / "backend/scripts/verified_image_captions.json")
+        .read_text(encoding="utf-8")
+    )
+    page_image = next(item for item in metadata if item["id"] == "image_6")
+    extracted = json.loads(
+        (project_root / "data/processed/Brochure-EMSI/extracted.json")
+        .read_text(encoding="utf-8")
+    )
+    page_text = next(
+        item["content"] for item in extracted
+        if item.get("type") == "text" and item.get("page") == 5
+    )
+    page_text = repair_common_mojibake(page_text)
+    page_text = "".join(
+        char for char in unicodedata.normalize("NFKD", page_text.upper())
+        if not unicodedata.combining(char)
+    )
+    assert "MOHAMMED" in page_text and "DIRECTEUR GENERAL" in page_text
+    assert page_image["caption"] == "Mohammed El Rhabi — Directeur Général de l’EMSI"
+    assert page_image["caption_verified"] is True
+    provenance = page_image["caption_provenance"]
+    assert provenance["method"] == "manual_pdf_layout_review"
+    assert provenance["document"] == "Brochure-EMSI.pdf"
+    assert provenance["page"] == 5
+    assert "MOHAMMED EL RHABI" in provenance["evidence_text"]
+    assert "Directeur Général" in provenance["evidence_text"]
+    assert provenance["portrait_bbox"] == [101, 297, 275, 505]
+    assert provenance["name_title_bbox"] == [128, 537, 237, 629]
+    assert page_image["path"].replace("\\", "/").endswith("page_5_image_1.jpeg")
+    assert not image_matches_person_evidence(
+        {**page_image, "caption_verified": False},
+        [{"source": page_image["source"], "page": 5, "content": page_text}],
+        "directeur general",
+    )
+
+
+def test_api_keeps_brochure_page_five_portrait_unverified_without_caption(monkeypatch):
+    main.get_cached_rag_answer.cache_clear()
+    monkeypatch.setattr(isolated_retriever, "search_documents_isolated", Mock(return_value=[{
+        "content": "Le mot de Mohammed El Rhabi, Directeur Général de l'EMSI.",
+        "source": "Brochure-EMSI.pdf", "page": 5, "score": 0.95,
+    }]))
+    monkeypatch.setattr(main, "get_cached_images", Mock(return_value=[{
+        "id": "image_6", "url": "/images/Brochure-EMSI/images/page_5_image_1.jpeg",
+        "source": "Brochure-EMSI.pdf", "page": 5, "score": 0.99,
+    }]))
+    try:
+        response = TestClient(main.app).post("/api/chat", json={
+            "question": "donne moi la photo du directeur generale de L'EMSI",
+            "use_llm": False, "include_images": True,
+        })
+    finally:
+        main.get_cached_rag_answer.cache_clear()
+
+    assert response.status_code == 200
+    assert response.json()["images"] == []
+    assert response.json()["sources"] == []
+    assert "photo explicitement associée" in response.json()["answer"]
+
+
+def test_api_returns_person_image_only_with_verified_caption_and_document_link(monkeypatch):
+    main.get_cached_rag_answer.cache_clear()
+    monkeypatch.setattr(isolated_retriever, "search_documents_isolated", Mock(return_value=[{
+        "content": "Le mot de Mohammed El Rhabi, Directeur Général de l'EMSI.",
+        "source": "Brochure-EMSI.pdf", "page": 5, "score": 0.95,
+    }]))
+    monkeypatch.setattr(main, "get_cached_images", Mock(return_value=[{
+        "id": "image_6", "url": "/images/Brochure-EMSI/images/page_5_image_1.jpeg",
+        "source": "Brochure-EMSI.pdf", "page": 5, "score": 0.99,
+        "caption": "Mohammed El Rhabi", "caption_verified": True,
+    }]))
+    try:
+        response = TestClient(main.app).post("/api/chat", json={
+            "question": "Montre-moi une photo du DG de l'EMSI",
+            "use_llm": False, "include_images": True,
+        })
+    finally:
+        main.get_cached_rag_answer.cache_clear()
+
+    assert response.status_code == 200
+    assert response.json()["images"][0]["id"] == "image_6"
+    assert response.json()["sources"] == [
+        {"source": "Brochure-EMSI.pdf", "page": 5, "score": 0.99}
+    ]
+    assert "photo explicitement l\u00e9gend\u00e9e" in response.json()["answer"]
+
+
+@pytest.mark.parametrize("question", [
+    "Donne-moi la photo du directeur général de l'EMSI.",
+    "donne moi la photo du directeur generale de L'EMSI",
+    "Montre-moi la photo du DG de l'EMSI.",
+    "Montre-moi le portrait de Mohammed El Rhabi.",
+])
+def test_api_uses_verified_page_caption_for_person_search_when_retrieval_misses_page(
+    question, monkeypatch,
+):
+    main.get_cached_rag_answer.cache_clear()
+    monkeypatch.setattr(main, "_compute_rag_answer", Mock(return_value=("", [], [])))
+    portrait = {
+        "id": "image_6",
+        "source": "Brochure-EMSI.pdf",
+        "page": 5,
+        "caption": "Mohammed El Rhabi — Directeur Général de l’EMSI",
+        "caption_verified": True,
+        "caption_provenance": {
+            "method": "manual_pdf_layout_review",
+            "document": "Brochure-EMSI.pdf",
+            "page": 5,
+            "evidence_text": "LE MOT DE MOHAMMED EL RHABI — Directeur Général de l’EMSI",
+            "visual_relationship": "Portrait directly above the adjacent name and title block.",
+        },
+    }
+    monkeypatch.setattr(
+        image_evidence,
+        "page_context",
+        Mock(return_value="Le mot de Mohammed El Rhabi, Directeur Général de l'EMSI."),
+    )
+    monkeypatch.setattr(main, "get_cached_images", Mock(return_value=[{
+        "id": "image_6",
+        "url": "/images/Brochure-EMSI/images/page_5_image_1.jpeg",
+        "source": portrait["source"],
+        "page": portrait["page"],
+        "score": 0.21,
+        "caption": portrait["caption"],
+        "caption_verified": True,
+        "caption_provenance": portrait["caption_provenance"],
+    }]))
+    try:
+        response = TestClient(main.app).post("/api/chat", json={
+            "question": question, "use_llm": False, "include_images": True,
+        })
+    finally:
+        main.get_cached_rag_answer.cache_clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [image["id"] for image in body["images"]] == ["image_6"]
+    assert body["sources"] == [
+        {"source": "Brochure-EMSI.pdf", "page": 5, "score": 0.21}
+    ]
+    assert "page 5" in body["answer"]
+
+
+def test_person_search_rejects_verified_caption_for_another_person_or_role():
+    page_document = {
+        "source": "Brochure-EMSI.pdf", "page": 5,
+        "content": "Le mot de Mohammed El Rhabi, Directeur Général de l'EMSI.",
+    }
+    caption = {
+        "source": "Brochure-EMSI.pdf", "page": 5,
+        "caption": "Mohammed El Rhabi — Directeur Général de l’EMSI",
+        "caption_verified": True,
+    }
+    assert not image_matches_person_evidence(caption, [page_document], "directeur")
+    assert not image_matches_person_evidence(caption, [page_document], "personne absente")
+
+
+def test_clip_person_search_filters_to_verified_captioned_points(monkeypatch):
+    class FakeClient:
+        def __init__(self):
+            self.kwargs = None
+
+        def query_points(self, **kwargs):
+            self.kwargs = kwargs
+            return types.SimpleNamespace(points=[])
+
+    fake_client = FakeClient()
+    monkeypatch.setattr(clip_worker, "encode_questions", Mock(return_value=[[0.1] * 512]))
+    monkeypatch.setattr(clip_worker, "_QDRANT_CLIENT", fake_client)
+
+    assert clip_worker.search_images("photo du directeur general", limit=10, mode="person") == []
+    query = fake_client.kwargs
+    assert query["limit"] == clip_worker.MAX_CONTRAST_CANDIDATES
+    assert query["query_filter"].must[0].key == "caption_verified"
+    assert query["query_filter"].must[0].match.value is True
 
 
 def test_image_answers_are_brief_and_do_not_turn_clip_similarity_into_fact():

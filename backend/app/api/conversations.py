@@ -1,12 +1,15 @@
 """Authenticated chat endpoint that persists turns for an owned conversation."""
 
-from typing import Annotated, Any
+import os
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.api.auth import require_authenticated_user
+from app.services.observability import observe
+from app.services.approval_service import ApprovalUnavailable, SimulatedAction, approval_service
 from app.security.supabase_jwt import SupabaseIdentity
 from app.services.conversation_store import (
     ConversationNotFound,
@@ -20,11 +23,17 @@ from app.services.conversation_store import (
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 
+def _require_agentic_enabled() -> None:
+    if os.getenv("EMSI_AGENTIC_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
+        raise HTTPException(status_code=503, detail={"code": "agentic_disabled"})
+
+
 class PersistentChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     request_id: UUID
     use_llm: bool = True
     include_images: bool = False
+    mode: Literal["classical", "agentic"] = "classical"
 
     class Config:
         extra = "forbid"
@@ -38,6 +47,7 @@ def _title_from_question(question: str) -> str:
 
 
 @router.post("/{conversation_id}/chat")
+@observe("conversation_chat")
 def chat_in_conversation(
     conversation_id: UUID,
     request: PersistentChatRequest,
@@ -51,6 +61,8 @@ def chat_in_conversation(
     """
     from app.main import ChatRequest, ChatResponse, ConversationTurn, chat
 
+    if request.mode == "agentic":
+        _require_agentic_enabled()
     try:
         store = get_conversation_store()
         store.assert_owned(conversation_id, user.subject)
@@ -76,7 +88,7 @@ def chat_in_conversation(
                 images=previous_reply.get("images") or [],
             ).dict()
 
-        persisted = store.load_recent_messages(
+        persisted = [] if request.mode == "agentic" else store.load_recent_messages(
             conversation_id, user.subject, limit=10
         )
         history = [
@@ -106,7 +118,17 @@ def chat_in_conversation(
                 for row in history
             ],
         )
-        answer = chat(rag_request)
+        agent = None
+        if request.mode == "agentic":
+            from app.services.agent_service import run_conversation_agent
+            agent = run_conversation_agent(request.question, user=user, conversation_id=conversation_id,
+                                           request_id=request.request_id, use_llm=request.use_llm)
+            _check_agent_retry(agent)
+            answer = ChatResponse(answer=agent.answer,
+                                  sources=[item.model_dump() for item in agent.sources],
+                                  images=[item.model_dump() for item in agent.images])
+        else:
+            answer = chat(rag_request)
         saved_reply = store.save_assistant_message(
             conversation_id,
             user.subject,
@@ -115,11 +137,14 @@ def chat_in_conversation(
             answer.sources,
             answer.images,
         )
-        return ChatResponse(
+        response = ChatResponse(
             answer=str(saved_reply.get("content", answer.answer)),
             sources=saved_reply.get("sources") or answer.sources,
             images=saved_reply.get("images") or answer.images,
-        ).dict()
+        ).model_dump()
+        if agent is not None:
+            response["agent"] = _agent_summary(agent)
+        return response
     except ConversationNotFound as exc:
         raise HTTPException(status_code=404, detail="Conversation not found.") from exc
     except ConversationRequestConflict as exc:
@@ -143,12 +168,14 @@ def chat_in_conversation(
 
 
 @router.post("/{conversation_id}/vision")
+@observe("conversation_vision")
 def chat_with_uploaded_image(
     conversation_id: UUID,
     question: str = Form(min_length=1, max_length=1000),
     request_id: UUID = Form(),
     image: UploadFile = File(),
     user: SupabaseIdentity = Depends(require_authenticated_user),
+    mode: Literal["classical", "agentic"] = Form(default="classical"),
 ) -> dict[str, Any]:
     """Analyze one private image for an authenticated conversation owner."""
     from app.services.vision_service import (
@@ -162,6 +189,8 @@ def chat_with_uploaded_image(
     )
     from app.main import ChatResponse
 
+    if mode == "agentic":
+        _require_agentic_enabled()
     try:
         store = get_conversation_store()
         store.assert_owned(conversation_id, user.subject)
@@ -231,6 +260,20 @@ def chat_with_uploaded_image(
         store.touch_conversation(
             conversation_id, user.subject, proposed_title=_title_from_question(question)
         )
+        if mode == "agentic":
+            from app.services.agent_service import run_conversation_agent
+            agent = run_conversation_agent(question, user=user, conversation_id=conversation_id,
+                                           request_id=request_id, authorized_image=data)
+            _check_agent_retry(agent)
+            sources = [item.model_dump() for item in agent.sources]
+            images = [item.model_dump() for item in agent.images]
+            saved = store.save_assistant_message(conversation_id, user.subject, request_id,
+                                                 agent.answer, sources, images)
+            response = ChatResponse(answer=str(saved.get("content", agent.answer)),
+                                    sources=saved.get("sources") or sources,
+                                    images=saved.get("images") or images).model_dump()
+            response["agent"] = _agent_summary(agent)
+            return response
         answer = generate_image_answer(question, data, mime_type)
         sources: list[dict[str, Any]] = []
         normalized_question = question.casefold()
@@ -285,3 +328,62 @@ def chat_with_uploaded_image(
             status_code=503,
             detail="Private image storage is not configured or is temporarily unavailable.",
         ) from exc
+
+
+def _agent_summary(agent) -> dict[str, Any]:
+    return {"status": agent.status, "iterations": agent.iterations,
+            "tool_calls": agent.tool_calls, "actions": [action.model_dump() for action in agent.actions],
+            "errors": [error.code for error in agent.errors]}
+
+
+def _check_agent_retry(agent) -> None:
+    if agent.status in {"unavailable", "limit_reached"}:
+        rate_limited = any(error.code in {"rate_limited", "tool_rate_limited"} for error in agent.errors)
+        raise HTTPException(status_code=429 if rate_limited else 503, detail="Agent temporarily unavailable.")
+
+
+class ApprovalProposal(BaseModel):
+    request_id: UUID
+    action: SimulatedAction
+
+    class Config:
+        extra = "forbid"
+
+
+class ApprovalDecision(ApprovalProposal):
+    decision: Literal["approved", "rejected"]
+
+
+@router.post("/{conversation_id}/approvals")
+def propose_approval(conversation_id: UUID, request: ApprovalProposal,
+                     user: Annotated[SupabaseIdentity, Depends(require_authenticated_user)]):
+    _require_agentic_enabled()
+    try:
+        return approval_service.propose(user=user, conversation_id=conversation_id,
+                                        request_id=request.request_id, action=request.action)
+    except ConversationNotFound:
+        raise HTTPException(status_code=404, detail="Conversation not found.") from None
+    except ApprovalUnavailable:
+        raise HTTPException(status_code=409, detail="Approval unavailable.") from None
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid approval request.") from None
+    except (ConversationStoreConfigurationError, ConversationStoreUnavailable):
+        raise HTTPException(status_code=503, detail="Approval unavailable.") from None
+
+
+@router.post("/{conversation_id}/approvals/{approval_id}/decision")
+def decide_approval(conversation_id: UUID, approval_id: UUID, request: ApprovalDecision,
+                    user: Annotated[SupabaseIdentity, Depends(require_authenticated_user)]):
+    _require_agentic_enabled()
+    try:
+        return approval_service.decide(user=user, conversation_id=conversation_id,
+                                       request_id=request.request_id, approval_id=approval_id,
+                                       action=request.action, decision=request.decision)
+    except ConversationNotFound:
+        raise HTTPException(status_code=404, detail="Conversation not found.") from None
+    except ApprovalUnavailable:
+        raise HTTPException(status_code=409, detail="Approval unavailable.") from None
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid approval request.") from None
+    except (ConversationStoreConfigurationError, ConversationStoreUnavailable):
+        raise HTTPException(status_code=503, detail="Approval unavailable.") from None

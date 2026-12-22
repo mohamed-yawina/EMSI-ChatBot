@@ -188,6 +188,95 @@ def test_persistent_chat_verifies_owner_persists_and_restores_five_exchange_hist
     )
 
 
+def test_agentic_contract_persists_and_replays_without_inventing_activity(api_context, monkeypatch):
+    monkeypatch.setenv("EMSI_AGENTIC_ENABLED", "true")
+    from app.services import agent_service
+    from unittest.mock import Mock
+    api, make_token, store, main, jwks_client = api_context
+    result = agent_service.AgentResponse(status="ok", route="documents", answer="Cited answer",
+        sources=[{"source": "Brochure-EMSI.pdf", "page": 9, "score": .8}], iterations=1,
+        tool_calls=1, actions=[agent_service.ActionSummary(tool="search_documents", status="ok", documents=1)])
+    agent = Mock(return_value=result)
+    monkeypatch.setattr(agent_service, "run_conversation_agent", agent)
+    url = f"/api/conversations/{CONVERSATION_ID}/chat"
+    body = {"question": "Et les programmes ?", "request_id": str(REQUEST_ID), "mode": "agentic"}
+    headers = {"Authorization": f"Bearer {make_token()}"}
+    response = api.post(url, headers=headers, json=body)
+    assert response.status_code == 200
+    assert response.json()["agent"]["actions"][0]["tool"] == "search_documents"
+    assert response.json()["sources"][0]["page"] == 9
+    assert agent.call_args.kwargs["user"].subject == "owner-123"
+    assert agent.call_args.kwargs["request_id"] == REQUEST_ID
+    assert store.reply["content"] == "Cited answer"
+    replay = api.post(url, headers=headers, json=body)
+    assert replay.status_code == 200 and "agent" not in replay.json()
+    agent.assert_called_once()
+    assert api.post(url, headers={"Authorization": f"Bearer {make_token('other')}"}, json=body).status_code == 404
+    jwks_client.close()
+
+
+def test_agentic_rate_limit_is_retryable(api_context, monkeypatch):
+    monkeypatch.setenv("EMSI_AGENTIC_ENABLED", "true")
+    from app.services import agent_service
+    api, make_token, store, main, jwks_client = api_context
+    monkeypatch.setattr(agent_service, "run_conversation_agent", lambda *args, **kwargs:
+        agent_service.AgentResponse(status="unavailable", route="documents", answer="Unavailable",
+                                    errors=[agent_service.AgentError(code="rate_limited")]))
+    response = api.post(f"/api/conversations/{CONVERSATION_ID}/chat",
+        headers={"Authorization": f"Bearer {make_token()}"},
+        json={"question": "Question", "request_id": str(REQUEST_ID), "mode": "agentic"})
+    assert response.status_code == 429 and store.reply is None
+    jwks_client.close()
+
+
+def test_authenticated_approval_contract_rejects_other_owner_and_replay(api_context, monkeypatch):
+    monkeypatch.setenv("EMSI_AGENTIC_ENABLED", "true")
+    from app.services import approval_service as approval_module
+    from app.api import conversations
+    api, make_token, store, main, jwks_client = api_context
+    monkeypatch.setattr(approval_module, "get_conversation_store", lambda: store)
+    monkeypatch.setattr(conversations, "approval_service", approval_module.ApprovalService())
+    url = f"/api/conversations/{CONVERSATION_ID}/approvals"
+    action = {"name": "simulate_sensitive_action", "description": "Simulated preview"}
+    body = {"request_id": str(REQUEST_ID), "action": action}
+    headers = {"Authorization": f"Bearer {make_token()}"}
+    proposal = api.post(url, headers=headers, json=body)
+    assert proposal.status_code == 200 and proposal.json()["status"] == "pending"
+    assert proposal.json()["expires_at"] and not proposal.json()["simulated"]
+    decision_url = f'{url}/{proposal.json()["approval_id"]}/decision'
+    decision = dict(body, decision="approved")
+    assert api.post(decision_url, headers={"Authorization": f"Bearer {make_token('other')}"}, json=decision).status_code == 404
+    approved = api.post(decision_url, headers=headers, json=decision)
+    assert approved.status_code == 200 and approved.json()["simulated"]
+    assert api.post(decision_url, headers=headers, json=decision).status_code == 409
+    jwks_client.close()
+
+
+def test_agentic_rollout_disabled_without_side_effects(api_context, monkeypatch):
+    from app.services import agent_service
+    from unittest.mock import Mock
+    api, make_token, store, main, jwks_client = api_context
+    monkeypatch.delenv("EMSI_AGENTIC_ENABLED", raising=False)
+    agent = Mock()
+    monkeypatch.setattr(agent_service, "run_conversation_agent", agent)
+    headers = {"Authorization": f"Bearer {make_token()}"}
+    base = f"/api/conversations/{CONVERSATION_ID}"
+    disabled = api.post(f"{base}/chat", headers=headers, json={
+        "question": "Question", "request_id": str(REQUEST_ID), "mode": "agentic"})
+    assert disabled.status_code == 503 and disabled.json()["detail"]["code"] == "agentic_disabled"
+    approval = {"request_id": str(REQUEST_ID), "action": {
+        "name": "simulate_sensitive_action", "description": "Preview"}}
+    assert api.post(f"{base}/approvals", headers=headers, json=approval).status_code == 503
+    assert api.post(f"{base}/approvals/{uuid4()}/decision", headers=headers,
+                    json=dict(approval, decision="approved")).status_code == 503
+    assert store.events == []
+    agent.assert_not_called()
+    monkeypatch.setattr(main, "chat", lambda request: main.ChatResponse(answer="Classical", sources=[], images=[]))
+    assert api.post(f"{base}/chat", headers=headers, json={
+        "question": "Question", "request_id": str(REQUEST_ID)}).json()["answer"] == "Classical"
+    jwks_client.close()
+
+
 def test_persistent_chat_saves_and_returns_verified_image_caption_and_page(api_context, monkeypatch):
     api, make_token, store, main, jwks_client = api_context
     images = [{

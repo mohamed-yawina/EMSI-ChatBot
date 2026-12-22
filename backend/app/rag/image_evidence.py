@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import unicodedata
@@ -10,10 +11,13 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.rag.image_utils import PROJECT_ROOT
+from app.rag.ranking_policy import repair_common_mojibake
 
 
 CHUNKS_PATH = PROJECT_ROOT / "data" / "processed" / "Brochure-EMSI" / "chunks.json"
 DEFAULT_MIN_CLIP_SCORE = 0.20
+MIN_VISUAL_MARGIN = 0.01
+MIN_LAB_VISUAL_MARGIN = 0.02
 _STOP_WORDS = {
     "a", "au", "aux", "avec", "dans", "de", "des", "du", "elle", "et",
     "la", "le", "les", "ma", "mes", "mon", "moi", "nous", "par", "pour",
@@ -24,8 +28,15 @@ _STOP_WORDS = {
 
 
 def _normalize(value: str) -> str:
-    value = unicodedata.normalize("NFKD", str(value or "").lower())
+    value = unicodedata.normalize("NFKD", repair_common_mojibake(str(value or "")).lower())
     return "".join(char for char in value if not unicodedata.combining(char))
+
+
+def _terms(value: str) -> set[str]:
+    return {
+        token.rstrip("s") for token in re.findall(r"[a-z0-9]{3,}", _normalize(value))
+        if token not in _STOP_WORDS
+    }
 
 
 @lru_cache(maxsize=1)
@@ -54,15 +65,10 @@ def page_context(source: str, page: int | str, query: str = "") -> str:
     if not chunks:
         return ""
     chunks.sort(key=lambda item: int(item.get("chunk_index", 0) or 0))
-    terms = [
-        token for token in re.findall(r"[a-z0-9]{3,}", _normalize(query))
-        if token not in _STOP_WORDS
-    ]
+    terms = _terms(query)
     ranked = sorted(
         chunks,
-        key=lambda item: sum(
-            term in _normalize(item.get("content", "")) for term in terms
-        ),
+        key=lambda item: len(terms & _terms(item.get("content", ""))),
         reverse=True,
     )
     text = " ".join(str(item.get("content", "")).strip() for item in ranked[:2])
@@ -107,7 +113,7 @@ def image_candidate_decision(
     if intent.mode == "brochure":
         return True, context, "brochure_sample_ranked_by_clip"
 
-    if score < minimum_clip_score():
+    if not math.isfinite(score) or score < minimum_clip_score():
         return False, context, "below_existing_clip_floor"
     if not context:
         return False, context, "same_page_text_missing"
@@ -116,18 +122,14 @@ def image_candidate_decision(
     if intent.mode == "campus":
         topical_match = bool(re.search(r"\b(campus|implantation|site)\b", normalized_context))
     elif intent.mode == "laboratory":
-        topical_match = bool(re.search(r"\b(laboratoire|labo|atelier|travaux pratiques|plateforme)\b", normalized_context))
+        topical_match = bool(re.search(r"\b(laboratoires?|labos?|ateliers?|travaux pratiques|plateformes?)\b", normalized_context))
     elif intent.mode == "event":
         topical_match = bool(re.search(r"\b(evenement|conference|ceremonie|diplomes?|forum|journee)\b", normalized_context))
     elif intent.mode == "person":
         # Person matching is handled by the stricter caption + text guard.
         return False, context, "person_requires_explicit_caption"
     else:
-        terms = [
-            token for token in re.findall(r"[a-z0-9]{3,}", _normalize(intent.query))
-            if token not in _STOP_WORDS
-        ]
-        topical_match = bool(terms) and any(term in normalized_context for term in terms)
+        topical_match = bool(_terms(intent.query) & _terms(context))
 
     # Text from the page alone cannot prove what an image depicts. Require the
     # requested visual class to outrank confounding CLIP prompts.
@@ -135,8 +137,11 @@ def image_candidate_decision(
         visual_margin = float(image.get("visual_margin"))
     except (TypeError, ValueError):
         return False, context, "contrast_scores_missing"
-    if visual_margin <= 0:
+    if not math.isfinite(visual_margin) or visual_margin <= 0:
         return False, context, "confounder_prompt_scored_at_least_as_high"
+    minimum_margin = MIN_LAB_VISUAL_MARGIN if intent.mode == "laboratory" else MIN_VISUAL_MARGIN
+    if visual_margin < minimum_margin:
+        return False, context, "visual_contrast_too_close"
     if not topical_match:
         return False, context, "page_context_not_topical"
     return True, context, "positive_contrast_and_topical_page_context"

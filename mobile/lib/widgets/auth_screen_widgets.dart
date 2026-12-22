@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../theme/app_theme.dart';
+import 'emsi_brand.dart';
 
 class AuthPageFrame extends StatelessWidget {
   const AuthPageFrame({
@@ -48,28 +50,7 @@ class AuthPageFrame extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Center(
-                          child: Container(
-                            width: 54,
-                            height: 54,
-                            decoration: BoxDecoration(
-                              color: colors.primary,
-                              borderRadius: BorderRadius.circular(18),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: colors.primary.withValues(alpha: 0.18),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 7),
-                                ),
-                              ],
-                            ),
-                            child: Icon(
-                              Icons.school_rounded,
-                              color: colors.onPrimary,
-                              size: 28,
-                            ),
-                          ),
-                        ),
+                        const Center(child: EmsiBrandMark(size: 64)),
                         const SizedBox(height: 18),
                         Text(
                           'EMSI-ChatBot',
@@ -98,7 +79,7 @@ class AuthPageFrame extends StatelessWidget {
                                 height: 1.5,
                               ),
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: AppTheme.space * 1.5),
                         child,
                       ],
                     ),

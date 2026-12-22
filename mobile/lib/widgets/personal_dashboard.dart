@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../models/conversation_models.dart';
+import '../theme/app_theme.dart';
+import 'emsi_brand.dart';
 
 class PersonalDashboard extends StatelessWidget {
   const PersonalDashboard({
@@ -14,6 +16,12 @@ class PersonalDashboard extends StatelessWidget {
     required this.onOpenConversation,
     required this.onHistory,
     required this.onRetry,
+    this.onVoiceAvatar,
+    this.onCampusMap,
+    this.onConnectivity,
+    this.onNfc,
+    this.onCamera,
+    this.displayName,
   });
 
   final String? email;
@@ -25,6 +33,12 @@ class PersonalDashboard extends StatelessWidget {
   final ValueChanged<ConversationSummary> onOpenConversation;
   final VoidCallback onHistory;
   final VoidCallback onRetry;
+  final VoidCallback? onVoiceAvatar;
+  final VoidCallback? onCampusMap;
+  final VoidCallback? onConnectivity;
+  final VoidCallback? onNfc;
+  final VoidCallback? onCamera;
+  final Object? displayName;
 
   @override
   Widget build(BuildContext context) {
@@ -32,19 +46,25 @@ class PersonalDashboard extends StatelessWidget {
     final colors = theme.colorScheme;
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 960),
+        constraints: const BoxConstraints(maxWidth: AppTheme.contentWidth),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(24, 30, 24, 36),
           children: [
-            Text('Bonjour,', style: theme.textTheme.titleMedium),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(gradient: AppTheme.brandGradient, borderRadius: BorderRadius.circular(24)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [const EmsiBrandMark(size: 42), const SizedBox(width: 12), Expanded(child: Text('Votre espace EMSI', style: theme.textTheme.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700)))]),
+            const SizedBox(height: 6),
+            Text(emsiGreeting(displayName: displayName, email: email), style: theme.textTheme.headlineSmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
             const SizedBox(height: 3),
             Text(
               key: const ValueKey('dashboard-user-email'),
               email ?? 'votre espace EMSI',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                color: colors.primary,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: Colors.white,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -52,18 +72,21 @@ class PersonalDashboard extends StatelessWidget {
             Text(
               'Reprenez une conversation ou interrogez la brochure EMSI.',
               style: theme.textTheme.bodyLarge?.copyWith(
-                color: colors.onSurfaceVariant,
+                color: Colors.white,
               ),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerLeft,
               child: FilledButton.icon(
                 key: const ValueKey('dashboard-new-conversation'),
                 onPressed: isLoading ? null : onNewConversation,
+                style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: AppTheme.greenDark),
                 icon: const Icon(Icons.add_rounded),
                 label: const Text('Nouvelle conversation'),
               ),
+            ),
+              ]),
             ),
             const SizedBox(height: 26),
             if (isLoading && stats == null)
@@ -145,6 +168,32 @@ class PersonalDashboard extends StatelessWidget {
                   );
                 },
               ),
+            if (onVoiceAvatar != null || onCampusMap != null || onConnectivity != null || onCamera != null || onNfc != null) ...[
+              const SizedBox(height: 28),
+              Text('Accès rapide', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+              LayoutBuilder(builder: (context, constraints) {
+                final columns = constraints.maxWidth >= 720 ? 3 : constraints.maxWidth >= 440 ? 2 : 1;
+                final width = (constraints.maxWidth - 12 * (columns - 1)) / columns;
+                return Wrap(spacing: 12, runSpacing: 12, children: [
+                  for (final item in [
+                    ('Assistant IA', 'Nouvelle conversation', Icons.chat_bubble_outline, isLoading ? null : onNewConversation),
+                    ('Assistant vocal', 'Dicter une question', Icons.mic, onVoiceAvatar),
+                    ('Caméra', 'Interroger une image', Icons.photo_camera, onCamera),
+                    ('Carte des campus', 'Localisation et itinéraires', Icons.map, onCampusMap),
+                    ('Bluetooth BLE', 'Rechercher des appareils', Icons.bluetooth, onConnectivity),
+                    ('NFC', 'Lire un tag', Icons.nfc, onNfc),
+                  ])
+                    if (item.$4 != null)
+                      SizedBox(width: width, child: Card(child: ListTile(
+                        key: ValueKey('dashboard-shortcut-${item.$1}'),
+                        leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: colors.primaryContainer, borderRadius: BorderRadius.circular(10)), child: Icon(item.$3, color: colors.onPrimaryContainer)),
+                        title: Text(item.$1), subtitle: Text(item.$2),
+                        trailing: const Icon(Icons.arrow_forward_rounded), onTap: item.$4,
+                      ))),
+                ]);
+              }),
+            ],
             const SizedBox(height: 28),
             LayoutBuilder(
               builder: (context, constraints) {
@@ -177,7 +226,7 @@ class PersonalDashboard extends StatelessWidget {
             if (recentConversations.isEmpty && !isLoading)
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(16),
                   child: Text(
                     'Vos conversations enregistrées apparaîtront ici.',
                     style: theme.textTheme.bodyMedium?.copyWith(

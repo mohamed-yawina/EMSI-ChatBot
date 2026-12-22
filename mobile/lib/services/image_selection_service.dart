@@ -1,19 +1,22 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 
 const int maxChatImageBytes = 5 * 1024 * 1024;
+
+enum ChatImageSource { gallery, camera }
 
 class SelectedChatImage {
   const SelectedChatImage({
     required this.bytes,
     required this.mimeType,
     required this.fileName,
+    this.source = ChatImageSource.gallery,
   });
 
   final Uint8List bytes;
   final String mimeType;
   final String fileName;
+  final ChatImageSource source;
 }
 
 abstract interface class ChatImagePicker {
@@ -28,8 +31,20 @@ class PlatformChatImagePicker implements ChatImagePicker {
 
   @override
   Future<SelectedChatImage?> pickImage() async {
-    final selected = await _picker.pickImage(source: ImageSource.gallery);
+    final selected = await _picker.pickImage(
+      source: ImageSource.gallery,
+      requestFullMetadata: false,
+    );
     if (selected == null) return null;
+    return validateChatImage(selected, source: ChatImageSource.gallery);
+  }
+}
+
+Future<SelectedChatImage> validateChatImage(XFile selected, {required ChatImageSource source}) async {
+    final length = await selected.length();
+    if (length <= 0 || length > maxChatImageBytes) {
+      throw const FormatException('L’image doit faire au maximum 5 Mo.');
+    }
     final bytes = await selected.readAsBytes();
     if (bytes.isEmpty || bytes.length > maxChatImageBytes) {
       throw const FormatException('L’image doit faire au maximum 5 Mo.');
@@ -42,8 +57,8 @@ class PlatformChatImagePicker implements ChatImagePicker {
       bytes: bytes,
       mimeType: mime,
       fileName: _safeDisplayName(selected.name),
+      source: source,
     );
-  }
 }
 
 String? _sniffMimeType(Uint8List bytes) {

@@ -137,6 +137,9 @@ class ChatMessage {
   final String? retryRequestId;
   final Uint8List? retryImageBytes;
   final String? retryImageMimeType;
+  final bool retryAgentic;
+  final bool? retryIncludeImages;
+  final AgentRun? agent;
 
   ChatMessage({
     required this.text,
@@ -149,6 +152,9 @@ class ChatMessage {
     this.retryRequestId,
     this.retryImageBytes,
     this.retryImageMimeType,
+    this.retryAgentic = false,
+    this.retryIncludeImages,
+    this.agent,
   }) : createdAt = createdAt ?? DateTime.now();
 }
 
@@ -156,12 +162,137 @@ class ChatResponse {
   final String answer;
   final List<ChatSource> sources;
   final List<ChatImage> images;
+  final AgentRun? agent;
 
   const ChatResponse({
     required this.answer,
     required this.sources,
     required this.images,
+    this.agent,
   });
+}
+
+class AgentActivity {
+  const AgentActivity(this.tool, this.status, this.documents, this.images);
+
+  final String tool;
+  final String status;
+  final int documents;
+  final int images;
+
+  String get label => switch (tool) {
+    'search_documents' => 'Recherche documentaire',
+    'search_images' => 'Recherche de visuels',
+    'analyze_image' => 'Analyse de l’image',
+    _ => 'Outil',
+  };
+  String get outcome => switch (status) {
+    'ok' => 'Terminé',
+    'no_evidence' => 'Aucune preuve',
+    'rate_limited' => 'Limite du service',
+    _ => 'Indisponible',
+  };
+}
+
+class AgentRun {
+  const AgentRun({
+    required this.activities,
+    required this.iterations,
+    required this.status,
+    required this.rateLimited,
+  });
+  final List<AgentActivity> activities;
+  final int iterations;
+  final String status;
+  final bool rateLimited;
+
+  static AgentRun? fromJson(dynamic value) {
+    if (value is! Map<String, dynamic>) return null;
+    final activities = <AgentActivity>[];
+    final actions = value['actions'];
+    if (actions is List) {
+      for (final action in actions.whereType<Map<String, dynamic>>()) {
+        final tool = action['tool'];
+        if (!{
+          'search_documents',
+          'search_images',
+          'analyze_image',
+        }.contains(tool)) {
+          continue;
+        }
+        activities.add(
+          AgentActivity(
+            tool as String,
+            action['status']?.toString() ?? '',
+            action['documents'] is int ? action['documents'] as int : 0,
+            action['images'] is int ? action['images'] as int : 0,
+          ),
+        );
+      }
+    }
+    final errors = value['errors'];
+    return AgentRun(
+      activities: activities,
+      iterations: value['iterations'] is int ? value['iterations'] as int : 0,
+      status: value['status']?.toString() ?? '',
+      rateLimited:
+          errors is List &&
+          errors.any(
+            (error) => error == 'rate_limited' || error == 'tool_rate_limited',
+          ),
+    );
+  }
+}
+
+class ApprovalReview {
+  const ApprovalReview({
+    required this.id,
+    required this.conversationId,
+    required this.requestId,
+    required this.description,
+    required this.status,
+    required this.expiresAt,
+    required this.simulated,
+  });
+  final String id;
+  final String conversationId;
+  final String requestId;
+  final String description;
+  final String status;
+  final DateTime expiresAt;
+  final bool simulated;
+
+  Map<String, String> get action => {
+    'name': 'simulate_sensitive_action',
+    'description': description,
+  };
+
+  factory ApprovalReview.fromJson(Map<String, dynamic> json) {
+    final action = json['action'];
+    if (action is! Map ||
+        action['name'] != 'simulate_sensitive_action' ||
+        action['description'] is! String ||
+        json['approval_id'] is! String ||
+        json['conversation_id'] is! String ||
+        json['request_id'] is! String ||
+        !{
+          'pending',
+          'approved',
+          'rejected',
+          'expired',
+        }.contains(json['status'])) {
+      throw const FormatException('Invalid approval response');
+    }
+    return ApprovalReview(
+      id: json['approval_id'] as String,
+      conversationId: json['conversation_id'] as String,
+      requestId: json['request_id'] as String,
+      description: action['description'] as String,
+      status: json['status'] as String,
+      expiresAt: DateTime.parse(json['expires_at'].toString()),
+      simulated: json['simulated'] == true,
+    );
+  }
 }
 
 class ConversationMemory {
